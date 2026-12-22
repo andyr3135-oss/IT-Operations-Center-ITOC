@@ -1,57 +1,39 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Bot, Check, ChevronRight, Plus, Search, Send, Inbox } from "lucide-react";
+import { BookOpen, Check, Plus, Search, Send } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { go } from "./route";
-import { Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
+import { Empty, Loading, PageHead, PhotoPicker, Picked, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
 
 export function EmployeeHome() {
   const app = useApp();
   const [data, , err] = useLoad<{ items: Ticket[] }>("emp-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
-  const me = app.me;
   const items = data?.items || [];
   const waiting = items.filter((q) => q.status === "resolved");
   const active = items.filter((q) => !["resolved", "closed"].includes(q.status));
   const done = items.filter((q) => q.status === "closed");
   return (
     <>
-      <section className="ask">
-        <span className="eyebrow">{me.dept} · {me.name}</span>
-        <h1>무엇이 안 되나요?</h1>
-        <a className="ask-box" href="#/new">
-          <Search size={20} aria-hidden="true" /><span className="grow">예: 모니터가 안 켜져요</span>
-          <span className="btn primary"><Plus size={16} aria-hidden="true" />요청 접수</span>
-        </a>
-        <div className="row">
-          <a className="btn ghost small" href="#/guides"><BookOpen size={15} aria-hidden="true" />해결 가이드</a>
-        </div>
+      <section className="help">
+        <h1>Help?</h1>
+        <a className="btn primary big" href="#/new"><Plus size={18} aria-hidden="true" />요청 접수</a>
       </section>
-      <div className="stats">
-        <div className="stat stat-c"><small>처리 중</small><b>{active.length}</b></div>
-        <div className="stat stat-ok"><small>확인 대기</small><b>{waiting.length}</b></div>
-        <div className="stat"><small>완료</small><b>{done.length}</b></div>
-      </div>
       {!data ? <Loading err={err} /> : (
         <>
-          {waiting.length > 0 && (
-            <div className="callout ok row between">
-              <span><b>{waiting.length}건</b>의 해결 보고가 왔습니다. 확인하면 완료됩니다.</span>
-              <a className="btn small" href={`#/ticket/${waiting[0].id}`}>확인하기<ChevronRight size={14} aria-hidden="true" /></a>
+          <section className="list">
+            <h2>진행 중<span className="count">{active.length + waiting.length}</span></h2>
+            <div className="quests">
+              {[...waiting, ...active].map((q) => <TicketCard key={q.id} q={q} lite />)}
+              {active.length + waiting.length === 0 && <Empty>진행 중인 요청이 없습니다.</Empty>}
             </div>
+          </section>
+          {done.length > 0 && (
+            <section className="list">
+              <h2>완료<span className="count">{done.length}</span></h2>
+              <div className="quests">
+                {done.slice(0, 5).map((q) => <TicketCard key={q.id} q={q} lite />)}
+              </div>
+            </section>
           )}
-          <div className="grid2">
-            <Panel title="처리 중인 요청" icon={<Inbox size={18} aria-hidden="true" />} actions={<span className="tag">{active.length + waiting.length}</span>}>
-              <div className="quests">
-                {[...waiting, ...active].map((q) => <TicketCard key={q.id} q={q} />)}
-                {active.length + waiting.length === 0 && <Empty>처리 중인 요청이 없습니다.</Empty>}
-              </div>
-            </Panel>
-            <Panel title="완료된 요청" icon={<Check size={18} aria-hidden="true" />} actions={<span className="tag">{done.length}</span>}>
-              <div className="quests">
-                {done.slice(0, 6).map((q) => <TicketCard key={q.id} q={q} />)}
-                {done.length === 0 && <Empty>아직 완료된 요청이 없습니다.</Empty>}
-              </div>
-            </Panel>
-          </div>
         </>
       )}
     </>
@@ -59,14 +41,9 @@ export function EmployeeHome() {
 }
 
 const URGENCY = [
-  { v: 1, t: "불편함", s: "업무는 가능" },
-  { v: 2, t: "지연됨", s: "일부 업무 지연" },
-  { v: 3, t: "업무 중단", s: "지금 일을 할 수 없음" },
-];
-const AFFECTED = [
-  { v: 1, t: "나만", s: "1명" },
-  { v: 5, t: "우리 파트", s: "약 5명" },
-  { v: 20, t: "팀 전체", s: "20명 이상" },
+  { v: 1, t: "불편함" },
+  { v: 2, t: "일부 지연" },
+  { v: 3, t: "업무 중단" },
 ];
 
 export function NewRequest() {
@@ -121,91 +98,48 @@ export function NewRequest() {
     }
   };
 
-  const cls = pv?.classification;
+  const g = pv?.guides?.[0];
   return (
-    <>
+    <div className="narrow-page">
       <PageHead title="요청 접수" />
-      <div className="split">
-        <Panel title="문제 내용" className="glow">
-          <div className="stack">
-            <label className="field">제목
-              <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="예: VPN이 인증 단계에서 계속 실패합니다" autoFocus />
-            </label>
-            <label className="field">자세한 내용
-              <textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} placeholder="오늘 아침부터 재택에서 VPN 접속 시 OTP 입력 후 실패합니다." />
-            </label>
-            <div className="field">
-              <span>사진</span>
-              <PhotoPicker items={photos} setItems={setPhotos} max={app.meta.max_photos} />
-            </div>
-            <fieldset className="stack tight plain">
-              <legend className="field-label">업무 영향</legend>
-              <div className="seg">
-                {URGENCY.map((u) => (
-                  <label key={u.v}><input type="radio" name="urg" checked={urgency === u.v} onChange={() => setUrgency(u.v)} />{u.t}<small>{u.s}</small></label>
-                ))}
+      <div className="stack form">
+        <label className="field">제목
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="예: 모니터가 안 켜져요" autoFocus />
+        </label>
+        {g && (
+          <details className="hint">
+            <summary><BookOpen size={15} aria-hidden="true" /><span className="grow">{g.title}</span><span className="tiny muted">해결 가이드</span></summary>
+            <ol>{g.steps.map((x: string, i: number) => <li key={i}>{x}</li>)}</ol>
+            {tried === g.id ? (
+              <div className="row">
+                <button className="btn small primary" onClick={() => solved(g.id)}><Check size={14} aria-hidden="true" />해결됐어요</button>
+                <button className="btn small ghost" onClick={() => setTried(null)}>안 됐어요</button>
               </div>
-            </fieldset>
-            <fieldset className="stack tight plain">
-              <legend className="field-label">영향 범위</legend>
-              <div className="seg">
-                {AFFECTED.map((a) => (
-                  <label key={a.v}><input type="radio" name="aff" checked={affected === a.v} onChange={() => setAffected(a.v)} />{a.t}<small>{a.s}</small></label>
-                ))}
-              </div>
-            </fieldset>
-            <div className="row between">
-              <span className="small muted">{pv && !pv.clear ? "내용을 조금 더 적으면 더 정확하게 배정됩니다." : ""}</span>
-              <button className="btn primary big" disabled={busy || title.trim().length < 2} onClick={submit}>
-                <Send size={18} aria-hidden="true" />{busy ? "접수 중…" : "접수하기"}
-              </button>
-            </div>
-          </div>
-        </Panel>
-        <div className="stack">
-          <Panel title="자동 분류 미리보기" icon={<Bot size={18} aria-hidden="true" />}>
-            {!pv ? (
-              <Empty>제목을 입력하면 표시됩니다.</Empty>
             ) : (
-              <div className="stack">
-                <div className="row">
-                  <Prio r={pv.rank} full />
-                  <div className="stack tight grow">
-                    <b>{cls.label}</b>
-                    <span className="small muted">{pv.rank_hint} · 목표 {pv.sla_hours}시간 안에 처리</span>
-                  </div>
-                </div>
-                <div className="stack tight">
-                  <div className="row between small"><span className="muted">분야 확신도</span><b className="mono">{Math.round(cls.confidence * 100)}%</b></div>
-                  <div className="meter"><Fill pct={cls.confidence * 100} /></div>
-                </div>
-                <ul className="reasons">{pv.rank_reasons.map((r: string) => <li key={r}>{r}</li>)}</ul>
-              </div>
+              <button className="btn small" onClick={() => setTried(g.id)}>이 방법을 해 봤어요</button>
             )}
-          </Panel>
-          {pv?.guides?.length > 0 && (
-            <Panel title="먼저 확인해 보세요" icon={<BookOpen size={18} aria-hidden="true" />}>
-              <div className="stack">
-                {pv.guides.slice(0, 2).map((g: Json) => (
-                  <div className="guide" key={g.id}>
-                    <b>{g.title}</b>
-                    <ol>{g.steps.map((s: string, i: number) => <li key={i}>{s}</li>)}</ol>
-                    {tried === g.id ? (
-                      <div className="row">
-                        <button className="btn small primary" onClick={() => solved(g.id)}><Check size={14} aria-hidden="true" />해결됐어요</button>
-                        <button className="btn small ghost" onClick={() => setTried(null)}>안 됐어요</button>
-                      </div>
-                    ) : (
-                      <button className="btn small" onClick={() => setTried(g.id)}>이 방법을 해 봤어요</button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          )}
-        </div>
+          </details>
+        )}
+        <label className="field">자세한 내용
+          <textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} rows={3} placeholder="언제부터, 화면에 나온 문구" />
+        </label>
+        <PhotoPicker items={photos} setItems={setPhotos} max={app.meta.max_photos} />
+        <fieldset className="stack tight plain">
+          <legend className="field-label">업무 영향</legend>
+          <div className="seg">
+            {URGENCY.map((u) => (
+              <label key={u.v}><input type="radio" name="urg" checked={urgency === u.v} onChange={() => setUrgency(u.v)} />{u.t}</label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="check">
+          <input type="checkbox" checked={affected > 1} onChange={(e) => setAffected(e.target.checked ? 5 : 1)} />다른 사람도 같은 문제
+        </label>
+        <button className="btn primary big block" disabled={busy || title.trim().length < 2} onClick={submit}>
+          <Send size={18} aria-hidden="true" />{busy ? "접수 중…" : "접수하기"}
+        </button>
       </div>
-    </>
+    </div>
   );
 }
 

@@ -26,12 +26,6 @@ export function Board() {
           {Array.from({ length: me.max_load || 0 }, (_, i) => <i key={i} className={i < load ? (load >= (me.max_load || 0) ? "full" : "on") : ""} />)}
         </span>
       </div>
-      <div className="stats">
-        <div className="stat stat-c"><small>내 처리 중</small><b>{active.length}</b></div>
-        <div className="stat stat-ok"><small>요청자 확인 대기</small><b>{waiting.length}</b></div>
-        <div className="stat stat-warn"><small>배정 대기</small><b>{open.length}</b></div>
-        <div className="stat stat-bad"><small>목표 시간 초과</small><b>{active.filter((q) => q.sla?.breached).length}</b></div>
-      </div>
       <div className="split">
         <div className="stack">
           <Panel title="내 업무" icon={<ClipboardList size={18} aria-hidden="true" />}>
@@ -45,17 +39,20 @@ export function Board() {
               <div className="quests">{waiting.map((q) => <TicketCard key={q.id} q={q} show="requester" />)}</div>
             </Panel>
           )}
-          <Panel title="팀 처리 현황" icon={<Users size={18} aria-hidden="true" />} actions={
-            <div className="chips" role="group" aria-label="우선순위 필터">
-              {["all", "S", "A", "B", "C"].map((r) => (
-                <button key={r} className={`btn small${filter === r ? " primary" : ""}`} aria-pressed={filter === r} onClick={() => setFilter(r)}>{r === "all" ? "전체" : app.meta.codes[r]}</button>
-              ))}
-            </div>}>
-            <div className="quests">
-              {others.map((q) => <TicketCard key={q.id} q={q} />)}
-              {others.length === 0 && <Empty>해당 요청이 없습니다.</Empty>}
+          <details className="panel fold">
+            <summary><Users size={17} aria-hidden="true" />팀 요청<span className="count">{others.length}</span></summary>
+            <div className="body stack">
+              <div className="chips" role="group" aria-label="우선순위 필터">
+                {["all", "S", "A", "B", "C"].map((r) => (
+                  <button key={r} className={`btn small${filter === r ? " primary" : ""}`} aria-pressed={filter === r} onClick={() => setFilter(r)}>{r === "all" ? "전체" : app.meta.codes[r]}</button>
+                ))}
+              </div>
+              <div className="quests">
+                {others.map((q) => <TicketCard key={q.id} q={q} />)}
+                {others.length === 0 && <Empty>해당 요청이 없습니다.</Empty>}
+              </div>
             </div>
-          </Panel>
+          </details>
         </div>
         <Panel title="배정 대기" icon={<Inbox size={18} aria-hidden="true" />} className={open.length ? "glow" : ""}>
           <div className="quests">

@@ -127,7 +127,7 @@ def main():
             pg.get_by_label("제목").fill("VPN 인증 단계에서 계속 실패해요")
             pg.get_by_label("자세한 내용").fill("재택 중인데 OTP 입력 후 VPN 접속이 실패합니다.")
             pg.get_by_text("업무 중단").click()
-            expect(pg.locator(".panel", has_text="자동 분류 미리보기").get_by_text("네트워크·VPN")).to_be_visible()
+            expect(pg.locator(".hint")).to_be_visible()  # related guide shows up while typing
             # the camera button is a file input with capture=environment
             cam = pg.locator("input[capture]")
             assert cam.get_attribute("capture") == "environment" and cam.get_attribute("accept") == "image/*"

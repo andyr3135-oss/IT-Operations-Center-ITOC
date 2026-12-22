@@ -154,10 +154,24 @@ export const Decision = ({ d }: { d?: string }) =>
 const STATUS_KIND: Record<string, string> = { new: "warn", assigned: "info", in_progress: "info", on_hold: "warn", resolved: "ok", closed: "" };
 export const Status = ({ q }: { q: Ticket }) => <span className={`tag ${STATUS_KIND[q.status] || ""}`}>{q.status_label}</span>;
 
-export const TicketCard = memo(function TicketCard({ q, show = "assignee" }: { q: Ticket; show?: "assignee" | "requester" }) {
+export const TicketCard = memo(function TicketCard({ q, show = "assignee", lite = false }: { q: Ticket; show?: "assignee" | "requester"; lite?: boolean }) {
   const done = q.status === "resolved" || q.status === "closed";
   const cls = q.sla && !done ? (q.sla.breached ? " breach" : q.sla.used >= 0.75 ? " risk" : "") : "";
   const who = show === "assignee" ? q.assignee : q.requester;
+  if (lite)
+    return (
+      <a className={`quest lite p-${q.rank}${cls}`} href={`#/ticket/${q.id}`}>
+        <span className="stub"><span className="no">{tno(q.id)}</span></span>
+        <div className="grow">
+          <div className="t">{q.title}</div>
+          <div className="meta">
+            {q.assignee ? <span>{q.assignee.name}</span> : <span>배정 중</span>}
+            <span>{ago(q.created)}</span>
+          </div>
+        </div>
+        <div className="side"><Status q={q} /></div>
+      </a>
+    );
   return (
     <a className={`quest p-${q.rank}${cls}`} href={`#/ticket/${q.id}`}>
       <span className="stub"><span className="no">{tno(q.id)}</span><Prio r={q.rank} /></span>
