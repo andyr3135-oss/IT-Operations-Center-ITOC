@@ -3,8 +3,7 @@ import { ArrowLeft, Bot, Camera, Check, MessageSquare, Pause, Play, RotateCcw, S
 import { api, Json, Ticket } from "./api";
 import {
   Avatar, clock, Decision, Empty, Fill, Gallery, Loading, Panel, PhotoPicker, Picked, Prio, Status, Timer, Track,
-  uploadPhotos, useApp, useLoad,
-} from "./ui";
+  uploadPhotos, useApp, useLoad, tno } from "./ui";
 
 const EVENT_LABEL: Record<string, [string, string]> = {
   created: ["요청 접수", "me"], ai: ["자동 분류", "ai"], assigned: ["담당자 배정", "ok"], started: ["처리 시작", "ok"],
@@ -45,7 +44,8 @@ export function TicketPage({ id }: { id: number }) {
       <section className="panel glow hero">
         <div className="stack">
           <div className="row">
-            <span className="eyebrow">요청 #{q.id} · {q.category_label}</span>
+            <span className="ticket-no">{tno(q.id)}</span>
+            <span className="eyebrow">{q.category_label}</span>
             <Status q={q} />
             {q.status === "new" && <Decision d={q.ai?.decision} />}
           </div>
@@ -120,7 +120,7 @@ function AddPhotos({ q, done }: { q: Ticket; done: () => void }) {
   const [items, setItems] = useState<Picked[]>([]);
   const [busy, setBusy] = useState(false);
   const room = app.meta.max_photos - (q.attachments?.length || 0);
-  if (room <= 0) return <span className="small muted">사진은 요청 하나에 {app.meta.max_photos}장까지입니다.</span>;
+  if (room <= 0) return <span className="small muted mono">사진 {app.meta.max_photos}/{app.meta.max_photos}</span>;
   const send = async () => {
     setBusy(true);
     try {
@@ -137,7 +137,7 @@ function AddPhotos({ q, done }: { q: Ticket; done: () => void }) {
   };
   return (
     <div className="stack tight addphotos">
-      <span className="small muted"><Camera size={14} aria-hidden="true" /> 화면 오류, 장비 상태, 조치 결과를 사진으로 남길 수 있습니다.</span>
+      <span className="small muted"><Camera size={14} aria-hidden="true" /> 사진 추가</span>
       <PhotoPicker items={items} setItems={setItems} max={room} />
       {items.length > 0 && (
         <button className="btn primary" disabled={busy} onClick={send}><Upload size={16} aria-hidden="true" />사진 {items.length}장 올리기</button>
@@ -165,10 +165,9 @@ function AssigneeCard({ q }: { q: Ticket }) {
             <span className="small muted">{a.dept} · {a.title}</span>
           </div>
         </div>
-        <p className="small muted">
-          {q.assigned_by === "ai" ? "자동 배정되었습니다." : q.assigned_by === "admin" ? "관리자가 지정했습니다." :
-            q.assigned_by === "admin_approved" ? "자동 추천을 관리자가 승인했습니다." : q.assigned_by === "self" ? "담당자가 직접 맡았습니다." : ""}
-        </p>
+        {q.assigned_by !== "none" && <span className="tag ai">
+          {({ ai: "자동 배정", admin: "관리자 지정", admin_approved: "추천 승인", self: "직접 맡음" } as Record<string, string>)[q.assigned_by] || q.assigned_by}
+        </span>}
       </div>
     </Panel>
   );
@@ -265,7 +264,7 @@ function AiPanel({ q, after }: { q: Ticket; after: After }) {
                 ))}
               </select>
             </label>
-            <label className="field">변경 이유 <small>자동 배정 점검에 쓰입니다</small>
+            <label className="field">변경 이유
               <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 지난주 같은 장비를 처리함" maxLength={200} />
             </label>
             <div className="row">
@@ -347,7 +346,7 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
     return (
       <Panel title="해결 보고" className="glow">
         <div className="stack">
-          <label className="field">조치 내용 <small>요청자에게 보입니다. 한 줄에 한 단계씩 적으세요</small>
+          <label className="field">조치 내용
             <textarea value={sol} onChange={(e) => setSol(e.target.value)} maxLength={2000} placeholder={"원인: …\n조치: …"} />
           </label>
           <label className="switch small"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />해결 가이드로도 등록</label>
@@ -369,7 +368,6 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
     return (
       <Panel title="해결되었나요?" className="glow">
         <div className="stack">
-          <p className="muted small">확인하면 요청이 완료됩니다. 만족도는 지원 품질 개선에만 쓰입니다.</p>
           <div className="stars" role="radiogroup" aria-label="만족도">
             {[1, 2, 3, 4, 5].map((n) => (
               <button key={n} role="radio" aria-checked={stars === n} aria-label={`${n}점`} className={n <= stars ? "on" : ""} onClick={() => setStars(n)}>

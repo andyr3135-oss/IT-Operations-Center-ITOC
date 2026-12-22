@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bot, BrainCircuit, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
-import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad } from "./ui";
+import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno } from "./ui";
 
 export function Control() {
   const app = useApp();
@@ -72,7 +72,7 @@ export function Control() {
                 <a key={i} className="feeditem" href={`#/ticket/${f.ticket_id}`}>
                   <Prio r={f.rank} />
                   <div className="grow">
-                    <div className="small"><b>#{f.ticket_id} {f.title}</b></div>
+                    <div className="small"><b><span className="mono faint">{tno(f.ticket_id)}</span> {f.title}</b></div>
                     <div className="tiny muted">{f.text}</div>
                   </div>
                   <div className="stack tight end">
@@ -105,7 +105,7 @@ export function Control() {
                   );
                 })}
               </div>
-              <p className="small muted">관리자가 자동 배정을 바꾼 횟수 {acc.overrides} · 분야를 수정한 횟수 {acc.corrections}. 수정한 사례는 가중치 3으로 다시 학습합니다.</p>
+              <div className="row small"><span className="tag">배정 변경 {acc.overrides}</span><span className="tag">분야 수정 {acc.corrections}</span></div>
               <a className="btn small" href="#/policy"><SlidersHorizontal size={14} aria-hidden="true" />배정 정책 조정</a>
             </div>
           </Panel>
@@ -121,11 +121,11 @@ function ReviewItem({ q, run }: { q: Json; run: (p: Promise<Json>, m: string) =>
   return (
     <div className="review">
       <a className={`quest p-${q.rank}`} href={`#/ticket/${q.id}`}>
-        <Prio r={q.rank} />
+        <span className="stub"><span className="no">{tno(q.id)}</span><Prio r={q.rank} /></span>
         <div className="grow">
           <div className="t">{q.title}</div>
           <div className="meta">
-            <span className="mono">#{q.id}</span><span>{q.category_label}</span>
+            <span>{q.category_label}</span>
             <span>확신도 {Math.round((ai.classification?.confidence || 0) * 100)}%</span>
           </div>
         </div>
@@ -190,11 +190,8 @@ export function Policy() {
   const dirty = JSON.stringify(s) !== JSON.stringify(o.settings);
   return (
     <>
-      <div className="row between">
-        <div className="stack tight">
-          <h1>배정 정책</h1>
-          <p className="muted">분야마다 자동 배정 범위를 정합니다. 저장하면 새 요청과 ‘다시 자동 배정’부터 적용됩니다.</p>
-        </div>
+      <div className="pagehead">
+        <h1>배정 정책</h1>
         <div className="row">
           <button className="btn" disabled={!dirty} onClick={() => setS(structuredClone(o.settings))}>되돌리기</button>
           <button className="btn primary" disabled={!dirty} onClick={save}>저장</button>
@@ -219,7 +216,7 @@ export function Policy() {
             ))}
           </div>
           <div className="stack tight gap-top">
-            <span className="small muted">이 우선순위는 언제나 관리자 승인</span>
+            <span className="tag warn">항상 승인</span>
             <div className="chips">
               {Object.keys(meta.ranks).map((r) => (
                 <label key={r} className={`chip-check${s.review_ranks.includes(r) ? " on" : ""}`}>
@@ -234,7 +231,7 @@ export function Policy() {
         <div className="stack">
           <Panel title="확신도 기준" icon={<Gauge size={18} aria-hidden="true" />}>
             <div className="stack">
-              <div className="row between"><span className="small muted">이보다 낮으면 승인 대기열로</span><b className="mono">{Math.round(s.threshold * 100)}%</b></div>
+              <div className="row between"><span className="small muted">승인 대기 기준</span><b className="mono">{Math.round(s.threshold * 100)}%</b></div>
               <input type="range" min={0} max={0.95} step={0.05} value={s.threshold} aria-label="확신도 기준"
                 onChange={(e) => setS({ ...s, threshold: Number(e.target.value) })} />
               <label className="switch small">
@@ -270,8 +267,8 @@ export function AllTickets() {
   const [d, , err] = useLoad<{ items: Ticket[] }>(`all:${status}`, () => api.get(`/api/tickets?scope=all${status ? "&status=" + status : ""}`), [status, app.tick]);
   return (
     <>
-      <div className="row between">
-        <div className="stack tight"><h1>전체 요청</h1></div>
+      <div className="pagehead">
+        <h1>전체 요청{d && <span className="count">{d.items.length}</span>}</h1>
         <select className="narrow" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="상태">
           <option value="">모든 상태</option>
           {Object.entries(app.meta.statuses).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -285,7 +282,7 @@ export function AllTickets() {
               {d.items.map((q) => (
                 <tr key={q.id}>
                   <td><Prio r={q.rank} /></td>
-                  <td><a href={`#/ticket/${q.id}`}><span className="mono faint">#{q.id}</span> {q.title}</a></td>
+                  <td><a href={`#/ticket/${q.id}`}><span className="mono faint">{tno(q.id)}</span> {q.title}</a></td>
                   <td className="hide-sm small">{q.category_label}</td>
                   <td><Status q={q} /></td>
                   <td className="hide-sm small">{q.requester.name}</td>

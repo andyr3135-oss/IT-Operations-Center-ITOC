@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BarChart3, ClipboardList, Inbox, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
-import { Avatar, Empty, Loading, Panel, pct, TicketCard, useApp, useLoad } from "./ui";
+import { Avatar, Empty, Loading, Panel, pct, TicketCard, useApp, useLoad, PageHead } from "./ui";
 
 const ORDER = { S: 0, A: 1, B: 2, C: 3 } as const;
 const byUrgency = (a: Ticket, b: Ticket) => ORDER[a.rank] - ORDER[b.rank] || (a.sla?.left ?? 0) - (b.sla?.left ?? 0);
@@ -20,11 +20,8 @@ export function Board() {
   const load = active.length;
   return (
     <>
-      <div className="row between">
-        <div className="stack tight">
-          <h1>업무 보드</h1>
-          <p className="muted">{me.name} · {me.on_shift ? "근무 중" : "근무 외"} · 처리 중 {load}/{me.max_load}건</p>
-        </div>
+      <div className="pagehead">
+        <h1>업무 보드<span className="count">{load}/{me.max_load}</span></h1>
         <span className="load" aria-label={`처리 중 ${load}/${me.max_load}`}>
           {Array.from({ length: me.max_load || 0 }, (_, i) => <i key={i} className={i < load ? (load >= (me.max_load || 0) ? "full" : "on") : ""} />)}
         </span>
@@ -78,10 +75,7 @@ export function MyStats() {
   const m = d.month;
   return (
     <>
-      <div className="stack tight">
-        <h1>내 처리 현황</h1>
-        <p className="muted">이번 달 기준입니다. 팀장의 업무 검토와 같은 숫자입니다.</p>
-      </div>
+      <PageHead title="내 처리 현황" count="이번 달" />
       <Numbers m={m} />
       <Panel title="최근 해결한 요청" icon={<BarChart3 size={18} aria-hidden="true" />}>
         <div className="quests">
@@ -111,10 +105,7 @@ export function Team() {
   const [d, , err] = useLoad<Json>("team", () => api.get("/api/admin/team"), [app.tick]);
   return (
     <>
-      <div className="stack tight">
-        <h1>담당자 현황</h1>
-        <p className="muted">이번 달 처리 실적과 현재 업무량입니다. 순위가 아니라 업무 분배를 점검하는 용도입니다.</p>
-      </div>
+      <PageHead title="담당자 현황" count="이번 달" />
       <Panel bodyClass="table">
         {!d ? <Loading err={err} /> : (
           <table>

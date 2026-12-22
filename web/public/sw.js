@@ -1,6 +1,6 @@
 // ITOC service worker: the app shell works offline; data always comes from
 // the server (never cached, so one person's quests are not kept for another).
-const CACHE = "itoc-shell-v3";
+const CACHE = "itoc-shell-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {

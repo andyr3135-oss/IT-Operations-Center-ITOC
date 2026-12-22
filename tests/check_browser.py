@@ -221,7 +221,7 @@ def main():
                     if w < 900:
                         expect(pg.locator(".tabbar")).to_be_visible()
                     else:
-                        expect(pg.locator(".rail")).to_be_visible()
+                        expect(pg.locator(".tabs")).to_be_visible()
                 pg.goto(f"{base}/#/ticket/{qid}")
                 pg.wait_for_timeout(300)
                 overflow(pg, f"{tag} ticket")

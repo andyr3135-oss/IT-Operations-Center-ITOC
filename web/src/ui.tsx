@@ -160,11 +160,10 @@ export const TicketCard = memo(function TicketCard({ q, show = "assignee" }: { q
   const who = show === "assignee" ? q.assignee : q.requester;
   return (
     <a className={`quest p-${q.rank}${cls}`} href={`#/ticket/${q.id}`}>
-      <Prio r={q.rank} />
+      <span className="stub"><span className="no">{tno(q.id)}</span><Prio r={q.rank} /></span>
       <div className="grow">
         <div className="t">{q.title}</div>
         <div className="meta">
-          <span className="mono">#{q.id}</span>
           <span>{q.category_label}</span>
           {q.affected > 1 && <span className="row"><Users size={12} aria-hidden="true" />{q.affected}명</span>}
           {q.photos > 0 && <span className="row"><Camera size={12} aria-hidden="true" />{q.photos}</span>}
@@ -186,6 +185,19 @@ export const TicketCard = memo(function TicketCard({ q, show = "assignee" }: { q
     </a>
   );
 });
+
+/** Ticket number as printed on a desk ticket: #0012. */
+export const tno = (id: number) => `#${String(id).padStart(4, "0")}`;
+
+/** Page title row: big title, an optional counter and actions. No subtitle. */
+export function PageHead({ title, count, children }: { title: ReactNode; count?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="pagehead">
+      <h1>{title}{count != null && <span className="count">{count}</span>}</h1>
+      {children && <div className="row">{children}</div>}
+    </div>
+  );
+}
 
 export function Panel({ title, icon, actions, children, className = "", bodyClass = "body" }: {
   title?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string;
@@ -281,7 +293,7 @@ export function PhotoPicker({ items, setItems, max }: { items: Picked[]; setItem
           <ImagePlus size={16} aria-hidden="true" />사진 선택
           <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple className="sr" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </label>
-        <span className="small muted">{items.length}/{max}장 · 위치 정보는 지워서 올립니다</span>
+        <span className="small muted mono">{items.length}/{max}</span>
       </div>
       {items.length > 0 && (
         <div className="thumbs">

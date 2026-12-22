@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, Bot, Check, ChevronRight, Plus, Search, Send, Inbox } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { go } from "./route";
-import { Empty, Fill, Loading, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
+import { Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
 
 export function EmployeeHome() {
   const app = useApp();
@@ -14,22 +14,22 @@ export function EmployeeHome() {
   const done = items.filter((q) => q.status === "closed");
   return (
     <>
-      <section className="panel hero glow">
-        <div className="stack">
-          <span className="eyebrow">{me.dept} · {me.name}</span>
-          <h1>IT 지원 요청</h1>
-          <p>PC·계정·네트워크·개발 환경에 문제가 생기면 접수하세요. 화면이나 장비를 사진으로 찍어 붙이면 더 빨리 해결됩니다. 접수하면 분야와 우선순위를 자동으로 정해 담당자를 바로 배정합니다.</p>
-          <div className="row">
-            <a className="btn primary big" href="#/new"><Plus size={18} aria-hidden="true" />요청 접수</a>
-            <a className="btn big" href="#/guides"><BookOpen size={18} aria-hidden="true" />해결 가이드</a>
-          </div>
-        </div>
-        <div className="stack tight summary">
-          <div className="row between"><span className="muted small">처리 중</span><b className="num">{active.length}</b></div>
-          <div className="row between"><span className="muted small">확인 대기</span><b className="num">{waiting.length}</b></div>
-          <div className="row between"><span className="muted small">완료</span><b className="num">{done.length}</b></div>
+      <section className="ask">
+        <span className="eyebrow">{me.dept} · {me.name}</span>
+        <h1>무엇이 안 되나요?</h1>
+        <a className="ask-box" href="#/new">
+          <Search size={20} aria-hidden="true" /><span className="grow">예: 모니터가 안 켜져요</span>
+          <span className="btn primary"><Plus size={16} aria-hidden="true" />요청 접수</span>
+        </a>
+        <div className="row">
+          <a className="btn ghost small" href="#/guides"><BookOpen size={15} aria-hidden="true" />해결 가이드</a>
         </div>
       </section>
+      <div className="stats">
+        <div className="stat stat-c"><small>처리 중</small><b>{active.length}</b></div>
+        <div className="stat stat-ok"><small>확인 대기</small><b>{waiting.length}</b></div>
+        <div className="stat"><small>완료</small><b>{done.length}</b></div>
+      </div>
       {!data ? <Loading err={err} /> : (
         <>
           {waiting.length > 0 && (
@@ -124,21 +124,18 @@ export function NewRequest() {
   const cls = pv?.classification;
   return (
     <>
-      <div className="stack tight">
-        <h1>요청 접수</h1>
-        <p className="muted">무엇이 안 되는지만 적어도 됩니다. 분야와 우선순위는 자동으로 정하고, 담당자가 필요하면 다시 묻습니다.</p>
-      </div>
+      <PageHead title="요청 접수" />
       <div className="split">
         <Panel title="문제 내용" className="glow">
           <div className="stack">
             <label className="field">제목
               <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="예: VPN이 인증 단계에서 계속 실패합니다" autoFocus />
             </label>
-            <label className="field">자세한 내용 <small>언제부터, 무엇을 하다가, 화면에 나온 문구</small>
+            <label className="field">자세한 내용
               <textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} placeholder="오늘 아침부터 재택에서 VPN 접속 시 OTP 입력 후 실패합니다." />
             </label>
             <div className="field">
-              <span>사진 <small className="muted">오류 화면, 장비 상태, 케이블 연결 등</small></span>
+              <span>사진</span>
               <PhotoPicker items={photos} setItems={setPhotos} max={app.meta.max_photos} />
             </div>
             <fieldset className="stack tight plain">
@@ -168,7 +165,7 @@ export function NewRequest() {
         <div className="stack">
           <Panel title="자동 분류 미리보기" icon={<Bot size={18} aria-hidden="true" />}>
             {!pv ? (
-              <Empty>제목을 적으면 분야와 우선순위를 미리 보여 드립니다.</Empty>
+              <Empty>제목을 입력하면 표시됩니다.</Empty>
             ) : (
               <div className="stack">
                 <div className="row">
@@ -225,10 +222,7 @@ export function Guides() {
     () => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q: qq })}`), [cat, qq]);
   return (
     <>
-      <div className="stack tight">
-        <h1>해결 가이드</h1>
-        <p className="muted">IT지원팀이 실제 처리 사례로 정리한 방법입니다.</p>
-      </div>
+      <PageHead title="해결 가이드" count={data?.items.length} />
       <div className="row">
         <label className="grow search"><Search size={16} aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="증상으로 찾기" aria-label="가이드 찾기" /></label>
         <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="분야" className="narrow">

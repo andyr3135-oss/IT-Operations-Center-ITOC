@@ -116,47 +116,33 @@ export default function App() {
   return (
     <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1) }}>
       <div className="shell" data-role={me.role}>
-        <aside className="rail">
-          <div className="brand">
+        <header className="deskbar">
+          <a className="brand" href={`#/${mode.home}`} aria-label="ITOC 처음 화면">
             <span className="mark" aria-hidden="true">IT</span>
-            <div><b>ITOC</b><small>IT 지원 센터</small></div>
-          </div>
-          <div className="mode"><b><ModeIcon size={14} aria-hidden="true" /> {mode.name}</b>{mode.sub}</div>
-          <nav className="nav" aria-label="주 메뉴">
+            <b>ITOC</b>
+          </a>
+          <span className="desk-role"><ModeIcon size={13} aria-hidden="true" />{mode.name}</span>
+          <nav className="tabs" aria-label="주 메뉴">
             {nav.map((n) => (
               <a key={n.to} href={`#/${n.to}`} aria-current={page === n.to ? "page" : undefined}>
-                <n.icon size={18} aria-hidden="true" />{n.label}
+                <n.icon size={16} aria-hidden="true" />{n.label}
               </a>
             ))}
           </nav>
-          <div className="foot">
-            <div className="rail-player">
-              <Avatar p={me} />
-              <div className="stack tight grow">
-                <b className="small">{me.name}</b>
-                <span className="tiny muted">{me.dept} · {mode.name}</span>
-              </div>
-            </div>
-            <a className="btn small" href="#/select"><LogOut size={14} aria-hidden="true" />사용자 바꾸기</a>
+          <span className="crumb">{label}</span>
+          <div className="player">
+            {me.role === "tech" && <ShiftToggle me={me} refresh={refreshMe} toast={toast} bump={() => setTick((t) => t + 1)} />}
+            <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
+              {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+            </button>
+            <a className="hud-me" href="#/select" aria-label="사용자 바꾸기">
+              <Avatar p={me} size="sm" />
+              <b className="who">{me.name}</b>
+              <LogOut size={15} aria-hidden="true" className="hide-sm" />
+            </a>
           </div>
-        </aside>
-        <div className="main">
-          <header className="hud">
-            <span className="mark-sm" aria-hidden="true">IT</span>
-            <span className="crumb">{label}<small className="hide-sm">{mode.name}</small></span>
-            <div className="player">
-              {me.role === "tech" && <ShiftToggle me={me} refresh={refreshMe} toast={toast} bump={() => setTick((t) => t + 1)} />}
-              <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
-                {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-              </button>
-              <a className="hud-me" href="#/select" aria-label="사용자 바꾸기">
-                <Avatar p={me} size="sm" />
-                <span className="who"><b>{me.name}</b><span className="tiny muted">{mode.name}</span></span>
-              </a>
-            </div>
-          </header>
-          <main className="page" key={page + (route[1] || "")}>{body}</main>
-        </div>
+        </header>
+        <main className="page" key={page + (route[1] || "")}>{body}</main>
         <nav className="tabbar" aria-label="주 메뉴">
           {nav.map((n) => (
             <a key={n.to} href={`#/${n.to}`} aria-current={page === n.to ? "page" : undefined}>
@@ -190,34 +176,26 @@ function ShiftToggle({ me, refresh, toast, bump }: { me: Person; refresh: () => 
 }
 
 function Select({ people, pick, theme, flip }: { people: Person[]; pick: (id: number) => void; theme: string; flip: () => void }) {
-  const groups: [Person["role"], string][] = [
-    ["employee", "PC·계정·네트워크 문제를 사진과 함께 접수하고, 처리 상황과 해결을 확인합니다."],
-    ["tech", "자동 배정된 요청을 처리하고 조치 내용과 해결 가이드를 남깁니다."],
-    ["admin", "자동 분류·배정 결과를 확인하고, 바꾸고, 배정 정책과 담당자 근무를 관리합니다."],
-  ];
+  const groups: Person["role"][] = ["employee", "tech", "admin"];
   return (
     <div className="select-screen">
       <div className="select-box fx-rise">
         <div className="row between">
           <div className="brand">
             <span className="mark" aria-hidden="true">IT</span>
-            <div><b>ITOC</b><small>IT 지원 센터</small></div>
+            <b>ITOC</b>
           </div>
           <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
             {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
           </button>
         </div>
-        <div className="stack tight">
-          <h1>사용자 선택</h1>
-          <p className="muted">시연용 가상 조직입니다. 사람을 고르면 그 사람의 권한으로 서버가 판단합니다. 실제 운영에서는 회사 계정 로그인으로 바뀝니다.</p>
-        </div>
+        <h1>사용자 선택</h1>
         <div className="roles">
-          {groups.map(([role, text]) => {
+          {groups.map((role) => {
             const M = MODES[role];
             return (
               <section className={`panel role role-${role}`} key={role}>
                 <h2><M.icon size={22} aria-hidden="true" />{M.name}</h2>
-                <p>{text}</p>
                 <div className="people">
                   {people.filter((p) => p.role === role).map((p) => (
                     <button className="person" key={p.id} onClick={() => pick(p.id)}>
@@ -241,7 +219,7 @@ function Locked({ error }: { error: ApiError }) {
       <section className="panel glow role locked-box">
         <span className="eyebrow">ITOC</span>
         <h1>{error.locked ? "입장 토큰이 필요합니다" : "서버에 연결할 수 없습니다"}</h1>
-        <p className="muted">{error.locked ? "터미널에서 ./run.sh 가 출력한 입장 주소로 다시 열어 주세요. 주소는 실행할 때마다 바뀝니다." : error.message}</p>
+        <p className="muted">{error.locked ? "./run.sh 가 출력한 입장 주소로 열어 주세요." : error.message}</p>
       </section>
     </div>
   );
