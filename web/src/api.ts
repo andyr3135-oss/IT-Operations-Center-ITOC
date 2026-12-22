@@ -43,19 +43,20 @@ export const api = {
 
 export interface Person {
   id: number; name: string; role: "employee" | "tech" | "admin"; dept: string; title: string; color: string;
-  xp: number; level: number; level_title: string; into: number; span: number; skills?: Record<string, number>; on_shift?: boolean; max_load?: number;
+  stage?: number; skills?: Record<string, number>; on_shift?: boolean; max_load?: number;
 }
 export interface Sla { due: string; left: number; used: number; breached: boolean }
-export interface Quest {
+export interface Photo { id: number; name: string; mime: string; size: number; created: string; user_id: number; by?: string }
+export interface Ticket {
   id: number; title: string; category: string; category_label: string; rank: "S" | "A" | "B" | "C"; rank_label: string;
-  status: string; status_label: string; urgency: number; affected: number; created: string; updated: string;
-  started?: string; resolved?: string; closed?: string; rating?: number; xp_awarded: number; assigned_by: string;
+  rank_code: string; status: string; status_label: string; urgency: number; affected: number; created: string; updated: string;
+  started?: string; resolved?: string; closed?: string; rating?: number; assigned_by: string; photos: number;
   reopen_count: number; flags: string[]; requester: Person; assignee: Person | null; sla: Sla | null; ai: Json;
-  body?: string; solution?: string; events?: Json[]; guides?: Json[];
+  body?: string; solution?: string; events?: Json[]; guides?: Json[]; attachments?: Photo[];
 }
 export interface Meta {
-  categories: Record<string, string>; ranks: Record<string, string>; sla_hours: Record<string, number>;
-  statuses: Record<string, string>; policies: Record<string, string>; factors: Record<string, string>;
-  default_weights: Record<string, number>; quest_xp: Record<string, number>; min_level: Record<string, number>;
-  badges: Record<string, { name: string; text: string }>;
+  categories: Record<string, string>; ranks: Record<string, string>; codes: Record<string, string>; hints: Record<string, string>;
+  sla_hours: Record<string, number>; statuses: Record<string, string>; policies: Record<string, string>;
+  factors: Record<string, string>; default_weights: Record<string, number>; min_stage: Record<string, number>;
+  max_photo: number; max_photos: number;
 }

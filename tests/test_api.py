@@ -50,6 +50,25 @@ class Api(unittest.TestCase):
         self.assertIn("feed", o)
         self.assertEqual(self.c.patch("/api/admin/settings", json={"threshold": 2}, headers=H).status_code, 400)
 
+    def test_photo_upload_and_access(self):
+        self.enter()
+        self.as_("minjun")
+        t = self.c.post("/api/tickets", json={"title": "모니터 안 켜짐", "body": "전원 불빛만 깜빡임"}, headers=H).json()
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 100
+        r = self.c.post(f"/api/tickets/{t['id']}/attachments", content=jpeg,
+                        headers={**H, "Content-Type": "image/jpeg", "X-Filename": "%EC%82%AC%EC%A7%84.jpg"})
+        self.assertEqual(r.status_code, 200)
+        aid = r.json()["id"]
+        self.assertEqual(r.json()["ticket"]["attachments"][0]["name"], "사진.jpg")
+        g = self.c.get(f"/api/attachments/{aid}")
+        self.assertEqual((g.status_code, g.headers["content-type"], g.content), (200, "image/jpeg", jpeg))
+        self.assertEqual(g.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(self.c.post(f"/api/tickets/{t['id']}/attachments", content=jpeg).status_code, 403)
+        bad = self.c.post(f"/api/tickets/{t['id']}/attachments", content=b"<html>", headers=H)
+        self.assertEqual(bad.status_code, 400)
+        self.as_("seoyeon")
+        self.assertEqual(self.c.get(f"/api/attachments/{aid}").status_code, 400)
+
     def test_security_headers(self):
         self.enter()
         r = self.c.get("/api/meta")

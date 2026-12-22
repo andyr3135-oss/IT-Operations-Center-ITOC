@@ -1,30 +1,35 @@
 import { useState } from "react";
-import { ArrowLeft, Bot, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, Wand2 } from "lucide-react";
-import { api, Json, Quest } from "./api";
-import { Avatar, clock, Decision, Empty, Fill, Loading, Panel, Rank, Status, Timer, Track, useApp, useLoad } from "./ui";
+import { ArrowLeft, Bot, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, BookOpen, Upload } from "lucide-react";
+import { api, Json, Ticket } from "./api";
+import {
+  Avatar, clock, Decision, Empty, Fill, Gallery, Loading, Panel, PhotoPicker, Picked, Prio, Status, Timer, Track,
+  uploadPhotos, useApp, useLoad,
+} from "./ui";
 
 const EVENT_LABEL: Record<string, [string, string]> = {
-  created: ["퀘스트 접수", "me"], ai: ["AI 판정", "ai"], assigned: ["담당자 배정", "ok"], started: ["작업 시작", "ok"],
-  hold: ["의뢰인 확인 요청", "warn"], resumed: ["다시 진행", "ok"], resolved: ["해결 보고", "ok"], closed: ["퀘스트 완료", "ok"],
-  reopened: ["다시 열림", "warn"], comment: ["메시지", ""], override: ["관리자가 AI 판단 변경", "warn"],
-  reclassified: ["분야·등급 수정", "warn"], sla_warning: ["약속 시간 경고", "warn"], sla_breach: ["약속 시간 초과", "bad"],
-  handoff: ["담당자 교대", "warn"],
+  created: ["요청 접수", "me"], ai: ["자동 분류", "ai"], assigned: ["담당자 배정", "ok"], started: ["처리 시작", "ok"],
+  hold: ["요청자 확인 요청", "warn"], resumed: ["다시 진행", "ok"], resolved: ["해결 보고", "ok"], closed: ["완료", "ok"],
+  reopened: ["다시 열림", "warn"], comment: ["메시지", ""], override: ["관리자가 자동 배정 변경", "warn"],
+  reclassified: ["분야·우선순위 수정", "warn"], sla_warning: ["목표 시간 임박", "warn"], sla_breach: ["목표 시간 초과", "bad"],
+  handoff: ["담당자 교대", "warn"], photo: ["사진 첨부", "me"],
 };
 
-export function QuestPage({ id }: { id: number }) {
+type After = (p: Promise<Json>, msg: string) => Promise<void>;
+
+export function TicketPage({ id }: { id: number }) {
   const app = useApp();
-  const [q, reload, err] = useLoad<Quest>(() => api.get(`/api/tickets/${id}`), [id, app.tick]);
+  const [q, reload, err] = useLoad<Ticket>(() => api.get(`/api/tickets/${id}`), [id, app.tick]);
   if (!q) return <Loading err={err} />;
   const role = app.me.role;
   const done = q.status === "resolved" || q.status === "closed";
+  const canAttach = q.status !== "closed" && (q.requester.id === app.me.id || q.assignee?.id === app.me.id || role === "admin");
 
-  const after = async (p: Promise<Json>, msg: string, xp = false) => {
+  const after: After = async (p, msg) => {
     try {
       await p;
-      app.toast(msg, xp ? "xp" : "ok");
+      app.toast(msg);
       reload();
       app.bump();
-      await app.refreshMe();
     } catch (e) {
       app.toast((e as Error).message, "bad");
     }
@@ -37,10 +42,10 @@ export function QuestPage({ id }: { id: number }) {
           <ArrowLeft size={16} aria-hidden="true" />목록
         </a>
       </div>
-      <section className="panel glow hero fx-rise">
+      <section className="panel glow hero">
         <div className="stack">
           <div className="row">
-            <span className="eyebrow">QUEST #{q.id} · {q.category_label}</span>
+            <span className="eyebrow">요청 #{q.id} · {q.category_label}</span>
             <Status q={q} />
             {q.status === "new" && <Decision d={q.ai?.decision} />}
           </div>
@@ -52,24 +57,26 @@ export function QuestPage({ id }: { id: number }) {
           </div>
           <Timer sla={q.sla} done={done} />
         </div>
-        <div className="stack">
-          <Rank r={q.rank} lg />
-        </div>
+        <Prio r={q.rank} full />
       </section>
       <Track q={q} />
 
       <div className="split">
         <div className="stack">
-          <Panel title="의뢰 내용">
-            <p className="note-body">{q.body || <span className="muted">설명 없음</span>}</p>
+          <Panel title="요청 내용">
+            <div className="stack">
+              <p className="note-body">{q.body || <span className="muted">설명 없음</span>}</p>
+              {(q.attachments?.length || 0) > 0 && <Gallery items={q.attachments!} />}
+              {canAttach && <AddPhotos q={q} done={() => { reload(); app.bump(); }} />}
+            </div>
           </Panel>
           {q.solution && (
-            <Panel title="해결 보고" className="glow">
+            <Panel title="해결 내용" className="glow">
               <div className="callout ok"><p className="pre">{q.solution}</p></div>
             </Panel>
           )}
           <Actions q={q} after={after} />
-          <Panel title="기록" icon={<MessageSquare size={18} aria-hidden="true" />}>
+          <Panel title="처리 기록" icon={<MessageSquare size={18} aria-hidden="true" />}>
             <ol className="timeline">
               {(q.events || []).map((e: Json) => {
                 const [label, kind] = EVENT_LABEL[e.kind] || [e.kind, ""];
@@ -88,10 +95,10 @@ export function QuestPage({ id }: { id: number }) {
           </Panel>
         </div>
         <div className="stack">
-          <HeroCard q={q} />
+          <AssigneeCard q={q} />
           {role !== "employee" ? <AiPanel q={q} after={after} /> : <AiPlain q={q} />}
           {role === "employee" && q.guides && q.guides.length > 0 && !done && (
-            <Panel title="먼저 해 볼 공략" icon={<Wand2 size={18} aria-hidden="true" />}>
+            <Panel title="먼저 확인해 보세요" icon={<BookOpen size={18} aria-hidden="true" />}>
               <div className="stack">
                 {q.guides.slice(0, 2).map((g: Json) => (
                   <div className="guide" key={g.id}>
@@ -108,43 +115,75 @@ export function QuestPage({ id }: { id: number }) {
   );
 }
 
-function HeroCard({ q }: { q: Quest }) {
+function AddPhotos({ q, done }: { q: Ticket; done: () => void }) {
+  const app = useApp();
+  const [items, setItems] = useState<Picked[]>([]);
+  const [busy, setBusy] = useState(false);
+  const room = app.meta.max_photos - (q.attachments?.length || 0);
+  if (room <= 0) return <span className="small muted">사진은 요청 하나에 {app.meta.max_photos}장까지입니다.</span>;
+  const send = async () => {
+    setBusy(true);
+    try {
+      await uploadPhotos(q.id, items);
+      items.forEach((x) => URL.revokeObjectURL(x.url));
+      setItems([]);
+      app.toast(`사진 ${items.length}장을 붙였습니다.`);
+      done();
+    } catch (e) {
+      app.toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack tight addphotos">
+      <span className="small muted"><Camera size={14} aria-hidden="true" /> 화면 오류, 장비 상태, 조치 결과를 사진으로 남길 수 있습니다.</span>
+      <PhotoPicker items={items} setItems={setItems} max={room} />
+      {items.length > 0 && (
+        <button className="btn primary" disabled={busy} onClick={send}><Upload size={16} aria-hidden="true" />사진 {items.length}장 올리기</button>
+      )}
+    </div>
+  );
+}
+
+function AssigneeCard({ q }: { q: Ticket }) {
   const a = q.assignee;
   if (!a) {
     return (
-      <Panel title="담당 기사">
-        <Empty>아직 정해지지 않았습니다. {q.ai?.decision === "review" ? "관리자가 AI 추천을 확인하고 있습니다." : ""}</Empty>
+      <Panel title="담당자">
+        <Empty>아직 정해지지 않았습니다. {q.ai?.decision === "review" ? "관리자가 자동 추천을 확인하고 있습니다." : ""}</Empty>
       </Panel>
     );
   }
   return (
-    <Panel title="담당 기사" className="glow">
-      <div className="row">
-        <Avatar p={a} size="lg" />
-        <div className="stack tight grow">
-          <b>{a.name}</b>
-          <span className="small muted">{a.title}</span>
-          <span className="lv">Lv.{a.level} · {a.level_title}</span>
+    <Panel title="담당자" className="glow">
+      <div className="stack">
+        <div className="row">
+          <Avatar p={a} size="lg" />
+          <div className="stack tight grow">
+            <b>{a.name}</b>
+            <span className="small muted">{a.dept} · {a.title}</span>
+          </div>
         </div>
+        <p className="small muted">
+          {q.assigned_by === "ai" ? "자동 배정되었습니다." : q.assigned_by === "admin" ? "관리자가 지정했습니다." :
+            q.assigned_by === "admin_approved" ? "자동 추천을 관리자가 승인했습니다." : q.assigned_by === "self" ? "담당자가 직접 맡았습니다." : ""}
+        </p>
       </div>
-      <p className="small muted">
-        {q.assigned_by === "ai" ? "AI가 자동으로 지정했습니다." : q.assigned_by === "admin" ? "관리자가 지정했습니다." :
-          q.assigned_by === "admin_approved" ? "AI 추천을 관리자가 승인했습니다." : q.assigned_by === "self" ? "담당자가 직접 자원했습니다." : ""}
-      </p>
     </Panel>
   );
 }
 
-function AiPlain({ q }: { q: Quest }) {
+function AiPlain({ q }: { q: Ticket }) {
   if (!q.ai?.decision) return null;
   return (
-    <Panel title="AI 판정" icon={<Bot size={18} aria-hidden="true" />}>
+    <Panel title="접수 처리" icon={<Bot size={18} aria-hidden="true" />}>
       <div className="callout ai small">{q.ai.summary}</div>
     </Panel>
   );
 }
 
-function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) => void }) {
+function AiPanel({ q, after }: { q: Ticket; after: After }) {
   const app = useApp();
   const ai = q.ai || {};
   const cls = ai.classification;
@@ -159,12 +198,12 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
   const wsum = Object.values((ai.weights || {}) as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
   const sugName = (ai.candidates || []).find((c: Json) => c.user_id === ai.suggested)?.name;
   return (
-    <Panel title="AI 판단 근거" icon={<Bot size={18} aria-hidden="true" />} className="glow">
+    <Panel title="자동 분류·배정 근거" icon={<Bot size={18} aria-hidden="true" />} className="glow">
       <div className="stack">
         {ai.why && <div className="callout ai small">{ai.why}</div>}
         {cls && (
           <div className="stack tight">
-            <div className="row between small"><span className="muted">분야 판단</span><b>{cls.label} · 확신도 {Math.round(cls.confidence * 100)}%</b></div>
+            <div className="row between small"><span className="muted">분야</span><b>{cls.label} · 확신도 {Math.round(cls.confidence * 100)}%</b></div>
             <div className="bars">
               {cls.probs.map((p: Json) => (
                 <div className="bar" key={p.category}>
@@ -181,7 +220,7 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
         )}
         {ai.rank_reasons && (
           <div className="stack tight">
-            <span className="small muted">등급 근거</span>
+            <span className="small muted">우선순위 근거</span>
             <ul className="reasons">{ai.rank_reasons.map((r: string) => <li key={r}>{r}</li>)}</ul>
           </div>
         )}
@@ -212,21 +251,21 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
         )}
         {isAdmin && open && (
           <div className="stack control">
-            <span className="eyebrow">관리자 제어</span>
+            <span className="eyebrow">관리자 조정</span>
             {q.status === "new" && ai.suggested && (
-              <button className="btn primary" onClick={() => after(api.post(`/api/tickets/${q.id}/approve`), "AI 추천대로 배정했습니다.")}>
-                <Check size={16} aria-hidden="true" />AI 추천대로 {sugName} 기사 배정
+              <button className="btn primary" onClick={() => after(api.post(`/api/tickets/${q.id}/approve`), "추천대로 배정했습니다.")}>
+                <Check size={16} aria-hidden="true" />추천대로 {sugName} 배정
               </button>
             )}
             <label className="field">다른 담당자로 지정
               <select value={pick} onChange={(e) => setPick(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">담당자 고르기</option>
+                <option value="">담당자 선택</option>
                 {(ai.candidates || []).map((c: Json) => (
                   <option key={c.user_id} value={c.user_id}>{c.name} · {Math.round(c.score * 100)}점{c.eligible ? "" : " (조건 미달)"}</option>
                 ))}
               </select>
             </label>
-            <label className="field">이유 <small>AI 점검에 쓰입니다</small>
+            <label className="field">변경 이유 <small>자동 배정 점검에 쓰입니다</small>
               <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 지난주 같은 장비를 처리함" maxLength={200} />
             </label>
             <div className="row">
@@ -234,15 +273,15 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
                 onClick={() => after(api.post(`/api/tickets/${q.id}/assign`, { user_id: pick, reason }), "담당자를 바꿨습니다.")}>
                 <Shuffle size={16} aria-hidden="true" />지정
               </button>
-              <button className="btn ghost" onClick={() => after(api.post(`/api/tickets/${q.id}/redispatch`), "AI가 다시 판단했습니다.")}>
-                <Sparkles size={16} aria-hidden="true" />AI 다시 판단
+              <button className="btn ghost" onClick={() => after(api.post(`/api/tickets/${q.id}/redispatch`), "다시 분류·배정했습니다.")}>
+                <Sparkles size={16} aria-hidden="true" />다시 자동 배정
               </button>
             </div>
           </div>
         )}
         {open && (
           <details className="fix">
-            <summary>분야·등급 바로잡기 {isAdmin ? "" : "(담당자)"}</summary>
+            <summary>분야·우선순위 수정</summary>
             <div className="stack">
               <div className="grid2">
                 <label className="field">분야
@@ -250,16 +289,16 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
                     {Object.entries(app.meta.categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </label>
-                <label className="field">등급
+                <label className="field">우선순위
                   <select value={rank} onChange={(e) => setRank(e.target.value)}>
-                    {Object.entries(app.meta.ranks).map(([k, v]) => <option key={k} value={k}>{k} · {v}</option>)}
+                    {Object.entries(app.meta.ranks).map(([k, v]) => <option key={k} value={k}>{app.meta.codes[k]} {v} · {app.meta.hints[k]}</option>)}
                   </select>
                 </label>
               </div>
-              <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="바로잡는 이유" maxLength={200} aria-label="바로잡는 이유" />
+              <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="수정 이유" maxLength={200} aria-label="수정 이유" />
               <button className="btn" disabled={cat === q.category && rank === q.rank}
                 onClick={() => after(api.post(`/api/tickets/${q.id}/classify`, { category: cat, rank, reason: why }),
-                  cat !== q.category ? "바로잡았습니다. AI가 이 사례를 배웁니다." : "등급을 바꿨습니다.")}>
+                  cat !== q.category ? "수정했습니다. 자동 분류가 이 사례를 학습합니다." : "우선순위를 바꿨습니다.")}>
                 저장
               </button>
             </div>
@@ -270,22 +309,22 @@ function AiPanel({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string) 
   );
 }
 
-function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, xp?: boolean) => void }) {
+function Actions({ q, after }: { q: Ticket; after: After }) {
   const app = useApp();
   const me = app.me;
   const mine = q.assignee?.id === me.id;
   const act = (action: string, extra: Json = {}) => api.post(`/api/tickets/${q.id}/action`, { action, ...extra });
   const [sol, setSol] = useState("");
-  const [guide, setGuide] = useState(true);
+  const [guide, setGuide] = useState(false);
   const [note, setNote] = useState("");
   const [stars, setStars] = useState(0);
 
   if (me.role === "tech" && q.status === "new") {
     return (
-      <Panel title="이 퀘스트에 자원" className="glow">
+      <Panel title="직접 맡기" className="glow">
         <div className="row between">
-          <span className="muted small">{q.rank}급은 Lv.{app.meta.min_level[q.rank]}부터 자원할 수 있습니다.</span>
-          <button className="btn primary" onClick={() => after(act("claim"), "퀘스트를 맡았습니다.")}>
+          <span className="muted small">{q.rank_code} 요청은 숙련 {app.meta.min_stage[q.rank]}단계 이상이 맡을 수 있습니다.</span>
+          <button className="btn primary" onClick={() => after(act("claim"), "요청을 맡았습니다.")}>
             <Play size={16} aria-hidden="true" />맡기
           </button>
         </div>
@@ -294,32 +333,31 @@ function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, 
   }
   if (mine && (q.status === "assigned" || q.status === "on_hold")) {
     return (
-      <Panel title="작업" className="glow">
+      <Panel title="처리" className="glow">
         <div className="row between">
-          <span className="muted small">{q.status === "on_hold" ? "의뢰인 답을 기다리는 중입니다." : "출발 준비 완료."}</span>
-          <button className="btn primary" onClick={() => after(act("start"), "작업을 시작했습니다.")}>
-            <Play size={16} aria-hidden="true" />{q.status === "on_hold" ? "다시 진행" : "작업 시작"}
+          <span className="muted small">{q.status === "on_hold" ? "요청자의 답을 기다리는 중입니다." : "배정된 요청입니다."}</span>
+          <button className="btn primary" onClick={() => after(act("start"), "처리를 시작했습니다.")}>
+            <Play size={16} aria-hidden="true" />{q.status === "on_hold" ? "다시 진행" : "처리 시작"}
           </button>
         </div>
       </Panel>
     );
   }
   if (mine && q.status === "in_progress") {
-    const reward = app.meta.quest_xp[q.rank];
     return (
-      <Panel title="해결 보고" className="glow" actions={<span className="lv">+{reward} XP 이상</span>}>
+      <Panel title="해결 보고" className="glow">
         <div className="stack">
-          <label className="field">무엇을 했나요 <small>줄마다 한 단계, 의뢰인에게 보입니다</small>
+          <label className="field">조치 내용 <small>요청자에게 보입니다. 한 줄에 한 단계씩 적으세요</small>
             <textarea value={sol} onChange={(e) => setSol(e.target.value)} maxLength={2000} placeholder={"원인: …\n조치: …"} />
           </label>
-          <label className="switch small"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />공략집에도 올리기 (+40 XP)</label>
+          <label className="switch small"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />해결 가이드로도 등록</label>
           <div className="row">
             <button className="btn primary" disabled={sol.trim().length < 5}
-              onClick={() => after(act("resolve", { solution: sol, guide }), "해결을 보고했습니다. 의뢰인 확인을 기다립니다.")}>
+              onClick={() => after(act("resolve", { solution: sol, guide }), "해결을 보고했습니다. 요청자 확인을 기다립니다.")}>
               <Check size={16} aria-hidden="true" />해결 보고
             </button>
-            <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="의뢰인에게 필요한 것" aria-label="보류 이유" maxLength={500} />
-            <button className="btn" disabled={!note.trim()} onClick={() => after(act("hold", { note }), "의뢰인에게 확인을 요청했습니다.")}>
+            <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="요청자에게 필요한 것" aria-label="보류 이유" maxLength={500} />
+            <button className="btn" disabled={!note.trim()} onClick={() => after(act("hold", { note }), "요청자에게 확인을 요청했습니다.")}>
               <Pause size={16} aria-hidden="true" />보류
             </button>
           </div>
@@ -329,10 +367,10 @@ function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, 
   }
   if (q.requester.id === me.id && q.status === "resolved") {
     return (
-      <Panel title="해결됐나요?" className="glow">
+      <Panel title="해결되었나요?" className="glow">
         <div className="stack">
-          <p className="muted small">확인하면 퀘스트가 완료되고 담당 기사에게 경험치가 지급됩니다.</p>
-          <div className="stars" role="radiogroup" aria-label="평점">
+          <p className="muted small">확인하면 요청이 완료됩니다. 만족도는 지원 품질 개선에만 쓰입니다.</p>
+          <div className="stars" role="radiogroup" aria-label="만족도">
             {[1, 2, 3, 4, 5].map((n) => (
               <button key={n} role="radio" aria-checked={stars === n} aria-label={`${n}점`} className={n <= stars ? "on" : ""} onClick={() => setStars(n)}>
                 <Star size={20} aria-hidden="true" fill={n <= stars ? "currentColor" : "none"} />
@@ -340,7 +378,7 @@ function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, 
             ))}
           </div>
           <div className="row">
-            <button className="btn primary" disabled={!stars} onClick={() => after(act("confirm", { rating: stars }), "퀘스트 완료! +10 XP", true)}>
+            <button className="btn primary" disabled={!stars} onClick={() => after(act("confirm", { rating: stars }), "완료했습니다. 감사합니다.")}>
               <Check size={16} aria-hidden="true" />해결 확인
             </button>
             <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="아직 안 되는 점" aria-label="다시 여는 이유" maxLength={500} />
@@ -354,10 +392,10 @@ function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, 
   }
   if (q.status === "closed") {
     return (
-      <Panel title="퀘스트 완료">
+      <Panel title="완료">
         <div className="row between">
-          <span className="row">{[1, 2, 3, 4, 5].map((n) => <Star key={n} size={18} className={n <= (q.rating || 0) ? "gold" : "faint"} fill={n <= (q.rating || 0) ? "currentColor" : "none"} aria-hidden="true" />)}<span className="sr">평점 {q.rating}</span></span>
-          <span className="lv">기사 보상 +{q.xp_awarded} XP</span>
+          <span className="row">{[1, 2, 3, 4, 5].map((n) => <Star key={n} size={18} className={n <= (q.rating || 0) ? "gold" : "faint"} fill={n <= (q.rating || 0) ? "currentColor" : "none"} aria-hidden="true" />)}<span className="sr">만족도 {q.rating}</span></span>
+          <span className="small muted">{clock(q.closed)} 완료</span>
         </div>
       </Panel>
     );
@@ -365,7 +403,7 @@ function Actions({ q, after }: { q: Quest; after: (p: Promise<Json>, m: string, 
   return null;
 }
 
-function Comment({ id, after }: { id: number; after: (p: Promise<Json>, m: string) => void }) {
+function Comment({ id, after }: { id: number; after: After }) {
   const [text, setText] = useState("");
   return (
     <form className="row" onSubmit={(e) => {

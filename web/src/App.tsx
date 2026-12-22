@@ -1,42 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  BookOpen, Crown, Gamepad2, Headset, LayoutGrid, ListChecks, LogOut, Moon, Plus, ScrollText, SlidersHorizontal, Sun, Swords, Trophy, Award,
+  BarChart3, BookOpen, ClipboardList, Headset, Inbox, LayoutGrid, ListChecks, LogOut, Moon, Plus, ShieldCheck, SlidersHorizontal, Sun, User, Users,
 } from "lucide-react";
 import { api, ApiError, Json, Meta, Person } from "./api";
 import { go, useRoute } from "./route";
-import { AppCtx, Avatar, Loading, useToasts, XpBar } from "./ui";
-import { EmployeeHome, Guides, NewQuest } from "./employee";
-import { Board, Leaderboard, Progress } from "./tech";
-import { AllQuests, Control, Policy } from "./admin";
-import { QuestPage } from "./quest";
+import { AppCtx, Avatar, Loading, useToasts } from "./ui";
+import { EmployeeHome, Guides, NewRequest } from "./employee";
+import { Board, MyStats, Team } from "./tech";
+import { AllTickets, Control, Policy } from "./admin";
+import { TicketPage } from "./ticket";
 
 const MODES = {
-  employee: { name: "의뢰인 모드", sub: "IT 문제 접수", icon: Gamepad2, home: "home" },
-  tech: { name: "기사 모드", sub: "퀘스트 처리", icon: Headset, home: "board" },
-  admin: { name: "길드 마스터 모드", sub: "AI 배정 관제", icon: Crown, home: "control" },
+  employee: { name: "사원", sub: "IT 지원 요청", icon: User, home: "home" },
+  tech: { name: "IT 담당자", sub: "요청 처리", icon: Headset, home: "board" },
+  admin: { name: "관리자", sub: "배정·운영 관리", icon: ShieldCheck, home: "control" },
 } as const;
 
 type Nav = { to: string; label: string; icon: typeof Plus; count?: number };
 function navFor(role: Person["role"]): Nav[] {
   if (role === "employee")
     return [
-      { to: "home", label: "내 의뢰", icon: ScrollText },
-      { to: "new", label: "새 퀘스트", icon: Plus },
-      { to: "guides", label: "공략집", icon: BookOpen },
-      { to: "ranking", label: "명예의 전당", icon: Trophy },
+      { to: "home", label: "내 요청", icon: Inbox },
+      { to: "new", label: "요청 접수", icon: Plus },
+      { to: "guides", label: "해결 가이드", icon: BookOpen },
     ];
   if (role === "tech")
     return [
-      { to: "board", label: "퀘스트 보드", icon: Swords },
-      { to: "progress", label: "성장·업적", icon: Award },
-      { to: "guides", label: "공략집", icon: BookOpen },
-      { to: "ranking", label: "명예의 전당", icon: Trophy },
+      { to: "board", label: "업무 보드", icon: ClipboardList },
+      { to: "stats", label: "내 처리 현황", icon: BarChart3 },
+      { to: "guides", label: "해결 가이드", icon: BookOpen },
     ];
   return [
-    { to: "control", label: "관제실", icon: LayoutGrid },
+    { to: "control", label: "운영 현황", icon: LayoutGrid },
     { to: "policy", label: "배정 정책", icon: SlidersHorizontal },
-    { to: "all", label: "전체 퀘스트", icon: ListChecks },
-    { to: "ranking", label: "명예의 전당", icon: Trophy },
+    { to: "all", label: "전체 요청", icon: ListChecks },
+    { to: "team", label: "담당자 현황", icon: Users },
   ];
 }
 
@@ -93,25 +91,25 @@ export default function App() {
   const nav = navFor(me.role);
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
-    home: ["employee"], new: ["employee"], board: ["tech"], progress: ["tech"], control: ["admin"], policy: ["admin"], all: ["admin"],
-    guides: ["employee", "tech", "admin"], ranking: ["employee", "tech", "admin"], quest: ["employee", "tech", "admin"],
+    home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], policy: ["admin"], all: ["admin"],
+    team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"],
   };
   const page = allowed[here]?.includes(me.role) ? here : mode.home;
 
   let body;
   switch (page) {
     case "home": body = <EmployeeHome />; break;
-    case "new": body = <NewQuest />; break;
+    case "new": body = <NewRequest />; break;
     case "guides": body = <Guides />; break;
     case "board": body = <Board />; break;
-    case "progress": body = <Progress />; break;
-    case "ranking": body = <Leaderboard />; break;
+    case "stats": body = <MyStats />; break;
+    case "team": body = <Team />; break;
     case "control": body = <Control />; break;
     case "policy": body = <Policy />; break;
-    case "all": body = <AllQuests />; break;
-    case "quest": body = <QuestPage id={Number(route[1])} />; break;
+    case "all": body = <AllTickets />; break;
+    case "ticket": body = <TicketPage id={Number(route[1])} />; break;
   }
-  const label = page === "quest" ? "퀘스트" : nav.find((n) => n.to === page)?.label || "";
+  const label = page === "ticket" ? "요청 상세" : nav.find((n) => n.to === page)?.label || "";
   const ModeIcon = mode.icon;
 
   return (
@@ -120,7 +118,7 @@ export default function App() {
         <aside className="rail">
           <div className="brand">
             <span className="mark" aria-hidden="true">IT</span>
-            <div><b>ITOC</b><small>IT 지원 퀘스트 센터</small></div>
+            <div><b>ITOC</b><small>IT 지원 센터</small></div>
           </div>
           <div className="mode"><b><ModeIcon size={14} aria-hidden="true" /> {mode.name}</b>{mode.sub}</div>
           <nav className="nav" aria-label="주 메뉴">
@@ -135,13 +133,10 @@ export default function App() {
               <Avatar p={me} />
               <div className="stack tight grow">
                 <b className="small">{me.name}</b>
-                {me.role === "admin" ? <span className="lv">{me.level_title}</span> : <>
-                  <span className="lv">Lv.{me.level} {me.level_title}</span>
-                  <XpBar p={me} />
-                </>}
+                <span className="tiny muted">{me.dept} · {mode.name}</span>
               </div>
             </div>
-            <a className="btn small" href="#/select"><LogOut size={14} aria-hidden="true" />모드·사람 바꾸기</a>
+            <a className="btn small" href="#/select"><LogOut size={14} aria-hidden="true" />사용자 바꾸기</a>
           </div>
         </aside>
         <div className="main">
@@ -153,9 +148,9 @@ export default function App() {
               <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
                 {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
               </button>
-              <a className="hud-me" href="#/select" aria-label="모드·사람 바꾸기">
+              <a className="hud-me" href="#/select" aria-label="사용자 바꾸기">
                 <Avatar p={me} size="sm" />
-                <span className="who"><b>{me.name}</b><span className="lv">{me.role === "admin" ? me.level_title : `Lv.${me.level}`}</span></span>
+                <span className="who"><b>{me.name}</b><span className="tiny muted">{mode.name}</span></span>
               </a>
             </div>
           </header>
@@ -180,7 +175,7 @@ function ShiftToggle({ me, refresh, toast, bump }: { me: Person; refresh: () => 
       await api.patch(`/api/techs/${me.id}`, { on_shift: on });
       await refresh();
       bump();
-      toast(on ? "근무를 시작했습니다. AI가 퀘스트를 보냅니다." : "근무를 마쳤습니다. 시작 전 퀘스트는 동료에게 넘어갑니다.");
+      toast(on ? "근무를 시작했습니다. 새 요청이 배정됩니다." : "근무를 마쳤습니다. 시작 전 요청은 동료에게 넘어갑니다.");
     } catch (e) {
       toast((e as Error).message, "bad");
     }
@@ -195,9 +190,9 @@ function ShiftToggle({ me, refresh, toast, bump }: { me: Person; refresh: () => 
 
 function Select({ people, pick, theme, flip }: { people: Person[]; pick: (id: number) => void; theme: string; flip: () => void }) {
   const groups: [Person["role"], string][] = [
-    ["employee", "컴퓨터나 계정 문제를 퀘스트로 올리고, 해결을 확인합니다."],
-    ["tech", "AI가 배정한 퀘스트를 처리하고 경험치와 업적을 모읍니다."],
-    ["admin", "AI의 판정과 배정을 지켜보고, 바꾸고, 규칙을 정합니다."],
+    ["employee", "PC·계정·네트워크 문제를 사진과 함께 접수하고, 처리 상황과 해결을 확인합니다."],
+    ["tech", "자동 배정된 요청을 처리하고 조치 내용과 해결 가이드를 남깁니다."],
+    ["admin", "자동 분류·배정 결과를 확인하고, 바꾸고, 배정 정책과 담당자 근무를 관리합니다."],
   ];
   return (
     <div className="select-screen">
@@ -205,16 +200,15 @@ function Select({ people, pick, theme, flip }: { people: Person[]; pick: (id: nu
         <div className="row between">
           <div className="brand">
             <span className="mark" aria-hidden="true">IT</span>
-            <div><b>ITOC</b><small>IT 지원 퀘스트 센터</small></div>
+            <div><b>ITOC</b><small>IT 지원 센터</small></div>
           </div>
           <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
             {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
           </button>
         </div>
         <div className="stack tight">
-          <span className="eyebrow">SELECT MODE</span>
-          <h1>어떤 역할로 들어갈까요?</h1>
-          <p className="muted">시연용 가상 스튜디오입니다. 사람을 고르면 그 사람의 권한으로 서버가 판단합니다.</p>
+          <h1>사용자 선택</h1>
+          <p className="muted">시연용 가상 조직입니다. 사람을 고르면 그 사람의 권한으로 서버가 판단합니다. 실제 운영에서는 회사 계정 로그인으로 바뀝니다.</p>
         </div>
         <div className="roles">
           {groups.map(([role, text]) => {
@@ -228,7 +222,6 @@ function Select({ people, pick, theme, flip }: { people: Person[]; pick: (id: nu
                     <button className="person" key={p.id} onClick={() => pick(p.id)}>
                       <Avatar p={p} />
                       <span><b>{p.name}</b><small>{p.dept} · {p.title}</small></span>
-                      <span className="lv">{role === "admin" ? "GM" : `Lv.${p.level}`}</span>
                     </button>
                   ))}
                 </div>

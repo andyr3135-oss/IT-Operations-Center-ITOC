@@ -434,3 +434,38 @@ fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
   .killswitch > .row:first-child { flex-wrap: nowrap; align-items: flex-start; }
   .killswitch h2 { font-size: 16px; }
 }
+
+/* ---- business look (2차) ------------------------------------------------------ */
+.avatar { clip-path: none; border-radius: 50%; }
+.prio { --c: var(--rank-c); display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 9px; border-radius: 6px;
+  font-family: var(--mono); font-weight: 800; font-size: 13px; color: var(--c); border: 1.5px solid var(--c);
+  background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
+.prio span { font-family: var(--font); font-weight: 700; }
+.prio.S { --c: var(--bad); } .prio.A { --c: var(--warn); } .prio.B { --c: var(--primary); } .prio.C { --c: var(--muted); }
+.hero > .prio { font-size: 18px; padding: 8px 14px; align-self: start; }
+.summary { min-width: 200px; padding: 14px 16px; background: color-mix(in srgb, var(--sunk) 70%, transparent); border: 1px solid var(--line); border-radius: var(--radius); }
+.summary b { font-size: 20px; }
+.meter { height: 6px; background: var(--sunk); border-radius: 3px; overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--primary); border-radius: 3px; }
+label.btn { position: relative; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.thumb { position: relative; margin: 0; padding: 0; aspect-ratio: 1; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden;
+  background: var(--sunk); cursor: pointer; display: block; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+button.thumb:hover, button.thumb:focus-visible { border-color: var(--primary); }
+.thumb-x { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgb(0 0 0 / 60%); color: #fff; cursor: pointer; }
+.thumb-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; color: #fff; background: linear-gradient(transparent, rgb(0 0 0 / 70%)); text-align: left; }
+.lightbox { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 10px; padding: 20px;
+  background: rgb(5 8 15 / 92%); }
+.lightbox img { max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; border-radius: var(--radius); }
+.lightbox-bar { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; color: #e9eefb; }
+.addphotos { padding-top: 12px; border-top: 1px dashed var(--line2); }
+.addphotos > span { display: inline-flex; gap: 6px; align-items: center; }
+.field > span small { font-weight: 500; }
+@media (max-width: 900px) {
+  .summary { min-width: 0; }
+  .thumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lightbox { padding: 10px; }
+}
+.hero > .prio { justify-self: start; }

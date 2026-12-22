@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import socket
+import struct
+import zlib
 import sys
 import tempfile
 import threading
@@ -24,11 +26,35 @@ from itoc.api.app import create_app
 SIZES = [(390, 844), (768, 1024), (1280, 800), (1600, 1000)]
 THEMES = ["dark", "light"]
 PAGES = {
-    "employee": ["home", "new", "guides", "ranking"],
-    "tech": ["board", "progress"],
-    "admin": ["control", "policy", "all"],
+    "employee": ["home", "new", "guides"],
+    "tech": ["board", "stats"],
+    "admin": ["control", "policy", "all", "team"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
+
+
+GAME_WORDS = ["퀘스트", "XP", "Lv.", "길드", "토벌", "공략", "의뢰인", "기사", "출동", "업적", "미션", "레벨", "시즌", "명예의 전당"]
+
+
+def png(path: Path, w=640, h=480):
+    """A real photo-sized PNG (a colour gradient) to stand in for a camera shot."""
+    rows = b"".join(b"\x00" + bytes(v for x in range(w) for v in (x * 255 // w, y * 255 // h, 140)) for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    data += chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+    return path
+
+
+def until(pg, js, timeout=8.0):
+    """Poll with evaluate: the app's CSP forbids the string eval wait_for_function uses."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if pg.evaluate(js):
+            return
+        pg.wait_for_timeout(100)
+    raise AssertionError(f"기다린 조건이 이뤄지지 않음: {js}")
 
 
 def free_port():
@@ -59,7 +85,9 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []
-    base, server = serve(tempfile.mkdtemp(prefix="itoc-browser-"))
+    data = Path(tempfile.mkdtemp(prefix="itoc-browser-"))
+    base, server = serve(data / "db")
+    shot, shot2 = png(data / "monitor.png"), png(data / "cable.png", 480, 640)
 
     with sync_playwright() as p:
         b = p.chromium.launch()
@@ -70,7 +98,7 @@ def main():
             pg.on("console", lambda m: m.type == "error" and problems.append(f"{w}{theme} console: {m.text}"))
             pg.on("pageerror", lambda e: problems.append(f"{w}{theme} page error: {e}"))
             pg.goto(base + "/enter/check")
-            expect(pg.get_by_text("어떤 역할로 들어갈까요?")).to_be_visible()
+            expect(pg.get_by_role("heading", name="사용자 선택")).to_be_visible()
             return ctx, pg
 
         def become(pg, role):
@@ -78,7 +106,13 @@ def main():
             pg.get_by_role("button", name=PERSONA[role]).click()
             # the switch is done once the HUD shows the new person on their home page
             expect(pg.locator(".hud-me")).to_contain_text(PERSONA[role])
-            pg.wait_for_function("!location.hash.includes('select')")
+            until(pg, "() => !location.hash.includes('select')")
+
+        def words(pg, tag):
+            text = pg.inner_text("body")
+            hit = [w for w in GAME_WORDS if w in text]
+            if hit:
+                problems.append(f"{tag}: 게임 용어 {hit}")
 
         def overflow(pg, tag):
             wide = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
@@ -90,53 +124,76 @@ def main():
         try:
             become(pg, "employee")
             pg.goto(base + "/#/new")
-            pg.get_by_label("한 줄 요약").fill("VPN 인증 단계에서 계속 실패해요")
-            pg.get_by_label("자세히").fill("재택 중인데 OTP 입력 후 VPN 접속이 실패합니다.")
+            pg.get_by_label("제목").fill("VPN 인증 단계에서 계속 실패해요")
+            pg.get_by_label("자세한 내용").fill("재택 중인데 OTP 입력 후 VPN 접속이 실패합니다.")
             pg.get_by_text("업무 중단").click()
-            expect(pg.locator(".panel", has_text="AI 실시간 판정").get_by_text("네트워크·VPN")).to_be_visible()
-            pg.get_by_role("button", name="퀘스트 올리기").click()
-            expect(pg.locator(".toast", has_text="강태호 기사가 출동합니다")).to_be_visible()
-            pg.wait_for_url("**/#/quest/*")  # the toast shows before the page moves
+            expect(pg.locator(".panel", has_text="자동 분류 미리보기").get_by_text("네트워크·VPN")).to_be_visible()
+            # the camera button is a file input with capture=environment
+            cam = pg.locator("input[capture]")
+            assert cam.get_attribute("capture") == "environment" and cam.get_attribute("accept") == "image/*"
+            cam.set_input_files(str(shot))
+            pg.locator("input[type=file][multiple]").set_input_files(str(shot2))
+            expect(pg.locator(".thumb")).to_have_count(2)
+            pg.locator(".thumb-x").last.click()
+            expect(pg.locator(".thumb")).to_have_count(1)
+            pg.screenshot(path=str(out / "flow-new-photo.png"), full_page=True)
+            pg.get_by_role("button", name="접수하기").click()
+            expect(pg.locator(".toast", has_text="담당자: 강태호")).to_be_visible()
+            pg.wait_for_url("**/#/ticket/*")  # the toast shows before the page moves
             qid = pg.url.rsplit("/", 1)[-1]
+            thumb = pg.locator("button.thumb img").first
+            expect(thumb).to_be_visible()
+            until(pg, "() => document.querySelector('button.thumb img').naturalWidth > 0")
+            pg.locator("button.thumb").first.click()
+            expect(pg.locator(".lightbox img")).to_be_visible()
+            size = pg.evaluate("[document.querySelector('.lightbox img').naturalWidth, document.querySelector('.lightbox img').naturalHeight]")
+            if size != [640, 480]:
+                problems.append(f"사진 크기 {size}")
+            pg.keyboard.press("Escape")
+            expect(pg.locator(".lightbox")).to_have_count(0)
             pg.screenshot(path=str(out / "flow-employee-created.png"), full_page=True)
 
             become(pg, "tech")
-            pg.goto(f"{base}/#/quest/{qid}")
-            pg.get_by_role("button", name="작업 시작").click()
-            expect(pg.locator(".toast", has_text="작업을 시작했습니다.")).to_be_visible()
-            pg.get_by_label("무엇을 했나요").fill("원인: OTP 시간 어긋남\n조치: 시간 동기화 후 재접속")
+            pg.goto(f"{base}/#/ticket/{qid}")
+            pg.get_by_role("button", name="처리 시작").click()
+            expect(pg.locator(".toast", has_text="처리를 시작했습니다.")).to_be_visible()
+            pg.locator("input[type=file][multiple]").set_input_files(str(shot2))
+            pg.get_by_role("button", name="사진 1장 올리기").click()
+            expect(pg.locator(".toast", has_text="사진 1장을 붙였습니다.")).to_be_visible()
+            expect(pg.locator("button.thumb")).to_have_count(2)
+            pg.get_by_label("조치 내용").fill("원인: OTP 시간 어긋남\n조치: 시간 동기화 후 재접속")
             pg.get_by_role("button", name="해결 보고").click()
             expect(pg.locator(".toast", has_text="해결을 보고했습니다")).to_be_visible()
 
             become(pg, "employee")
-            pg.goto(f"{base}/#/quest/{qid}")
+            pg.goto(f"{base}/#/ticket/{qid}")
             pg.get_by_role("radio", name="5점").click()
             pg.get_by_role("button", name="해결 확인").click()
-            expect(pg.locator(".toast", has_text="퀘스트 완료! +10 XP")).to_be_visible()
-            expect(pg.get_by_text("기사 보상 +")).to_be_visible()
+            expect(pg.locator(".toast", has_text="완료했습니다.")).to_be_visible()
+            expect(pg.get_by_role("heading", name="완료")).to_be_visible()
 
             become(pg, "admin")
-            sw = pg.get_by_label("AI 자동 배정")
+            sw = pg.get_by_label("자동 배정", exact=True)
             sw.click()
-            expect(pg.get_by_text("AI 자동 배정 정지")).to_be_visible()
+            expect(pg.get_by_text("자동 배정 중지")).to_be_visible()
             pg.screenshot(path=str(out / "flow-admin-paused.png"), full_page=True)
             sw.click()
-            expect(pg.get_by_text("AI가 퀘스트를 판정하고 기사를 배정하는 중")).to_be_visible()
+            expect(pg.get_by_text("자동 분류·배정 작동 중")).to_be_visible()
             review = pg.locator(".review").first
             expect(review).to_be_visible()
             review.get_by_role("button", name="승인").click()
-            expect(pg.locator(".toast", has_text="기사에게 배정했습니다.")).to_be_visible()
+            expect(pg.locator(".toast", has_text="님에게 배정했습니다.")).to_be_visible()
             pg.goto(base + "/#/policy")
             pg.locator(".matrix-row", has_text="보안 의심").get_by_text("승인").click()
             pg.get_by_role("button", name="저장").click()
             expect(pg.locator(".toast", has_text="배정 정책을 저장했습니다")).to_be_visible()
             pg.goto(base + "/#/control")
-            pg.get_by_role("button", name="퀘스트 3건 시연").click()
-            expect(pg.locator(".toast", has_text="시연용 퀘스트 3건이 들어왔습니다.")).to_be_visible()
+            pg.get_by_role("button", name="시연 요청 3건").click()
+            expect(pg.locator(".toast", has_text="시연용 요청 3건이 접수되었습니다.")).to_be_visible()
             # a quest page with the score sheet and the override controls
             first = pg.locator(".feeditem").first
             first.click()
-            expect(pg.get_by_text("AI 판단 근거")).to_be_visible()
+            expect(pg.get_by_text("자동 분류·배정 근거")).to_be_visible()
             pg.screenshot(path=str(out / "flow-admin-quest.png"), full_page=True)
         except Exception:
             pg.screenshot(path=str(out / "fail.png"), full_page=True)
@@ -151,22 +208,25 @@ def main():
                 tag = f"{w}-{theme}"
                 pg.screenshot(path=str(out / f"{tag}-select.png"), full_page=True)
                 overflow(pg, f"{tag} select")
+                words(pg, f"{tag} select")
                 for role, names in PAGES.items():
                     become(pg, role)
                     for name in names:
                         pg.goto(f"{base}/#/{name}")
                         pg.wait_for_timeout(350)
                         overflow(pg, f"{tag} {role}/{name}")
+                        words(pg, f"{tag} {role}/{name}")
                         if w in (390, 1600) or name in ("control", "board", "home"):
                             pg.screenshot(path=str(out / f"{tag}-{role}-{name}.png"), full_page=True)
                     if w < 900:
                         expect(pg.locator(".tabbar")).to_be_visible()
                     else:
                         expect(pg.locator(".rail")).to_be_visible()
-                pg.goto(f"{base}/#/quest/{qid}")
+                pg.goto(f"{base}/#/ticket/{qid}")
                 pg.wait_for_timeout(300)
-                overflow(pg, f"{tag} quest")
-                pg.screenshot(path=str(out / f"{tag}-quest.png"), full_page=True)
+                overflow(pg, f"{tag} ticket")
+                words(pg, f"{tag} ticket")
+                pg.screenshot(path=str(out / f"{tag}-ticket.png"), full_page=True)
                 ctx.close()
         b.close()
     server.should_exit = True

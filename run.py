@@ -49,7 +49,7 @@ def build() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ITOC IT 지원 퀘스트 센터")
+    ap = argparse.ArgumentParser(description="ITOC IT 지원 센터")
     ap.add_argument("--port", type=int, default=int(os.environ.get("ITOC_PORT", 8800)))
     ap.add_argument("--data", help="데이터 디렉터리 (기본 ~/.local/state/itoc)")
     ap.add_argument("--no-build", action="store_true")

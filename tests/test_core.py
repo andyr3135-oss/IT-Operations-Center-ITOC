@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from itoc.core import assign, game, triage
+from itoc.core import assign, career, triage
 from itoc.core.desk import Denied, Desk, Invalid
 from itoc.core.seed import seed, simulate
 from itoc.core.store import Store
@@ -89,14 +89,17 @@ class Scoring(unittest.TestCase):
         self.assertEqual(assign.score(techs, "network", "C", w)[0].name, "한가")
 
 
-class Game(unittest.TestCase):
-    def test_level_and_xp(self):
-        self.assertEqual(game.level(0), 1)
-        self.assertEqual(game.level(50), 2)
-        total, why = game.quest_xp("A", True, 5)
-        self.assertEqual(total, 200 + 50 + 40)
-        self.assertEqual(len(why), 3)
-        self.assertEqual(game.quest_xp("C", False, 3)[0], 50)
+class Career(unittest.TestCase):
+    def test_stage(self):
+        self.assertEqual(career.stage(0), 1)
+        self.assertEqual(career.stage(50), 2)
+        self.assertEqual(career.MIN_STAGE["S"], 5)
+
+    def test_no_game_words_in_labels(self):
+        words = ("퀘스트", "XP", "Lv.", "길드", "토벌", "공략", "의뢰인", "기사")
+        texts = [*triage.RANKS.values(), *triage.RANK_HINT.values(), *assign.FACTOR_LABELS.values()]
+        for w in words:
+            self.assertFalse([t for t in texts if w in t], w)
 
 
 class Dispatch(unittest.TestCase):
@@ -187,10 +190,10 @@ class QuestFlow(unittest.TestCase):
         self.d, self.clock = fresh()
         self.emp = who(self.d, "minjun")
 
-    def test_full_flow_rewards(self):
+    def test_full_flow(self):
         tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
         tech = self.d.user(self.d.ticket(tid)["assignee_id"])
-        xp0 = tech["xp"]
+        pts0 = tech["points"]
         with self.assertRaises(Invalid):
             self.d.act(self.emp, tid, "start")
         self.d.act(tech, tid, "start")
@@ -203,10 +206,12 @@ class QuestFlow(unittest.TestCase):
         self.clock.t += timedelta(minutes=30)
         self.d.act(self.emp, tid, "confirm", {"rating": 5})
         t = self.d.ticket(tid)
-        self.assertEqual((t["status"], t["reopen_count"], t["xp_awarded"]), ("closed", 1, 100 + 25 + 20))
-        self.assertEqual(self.d.user(tech["id"])["xp"], xp0 + 145 + game.GUIDE_XP)
-        codes = {b["code"] for b in self.d.store.q("select code from badges where user_id=?", (tech["id"],))}
-        self.assertIn("guide_writer", codes)
+        self.assertEqual((t["status"], t["reopen_count"], t["rating"]), ("closed", 1, 5))
+        self.assertEqual(self.d.user(tech["id"])["points"], pts0 + career.POINTS[t["rank"]])
+        self.assertTrue(self.d.store.one("select 1 from guides where ticket_id=?", (tid,)))
+        perf = self.d.my_stats(tech)["month"]
+        self.assertGreaterEqual(perf["resolved"], 1)
+        self.assertEqual(perf["reopened"], 1)
 
     def test_sla_flags_once(self):
         tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)  # B: 8h
@@ -217,11 +222,12 @@ class QuestFlow(unittest.TestCase):
         kinds = [e["kind"] for e in self.d.events(tid)]
         self.assertEqual((kinds.count("sla_warning"), kinds.count("sla_breach")), (1, 1))
 
-    def test_self_fix_once_a_day(self):
+    def test_guide_helped_counts_once_per_person(self):
         g = self.d.guides()[0]
         self.d.self_fixed(self.emp, g["id"])
-        with self.assertRaises(Invalid):
-            self.d.self_fixed(self.emp, g["id"])
+        self.d.self_fixed(self.emp, g["id"])
+        after = self.d.store.one("select uses from guides where id=?", (g["id"],))["uses"]
+        self.assertEqual(after, g["uses"] + 1)
 
     def test_input_checks(self):
         for args in (("x", "", 1, 1), ("제목", "a" * 5000, 1, 1), ("제목", "", 9, 1), ("제목", "", 1, 0), ("제\x00목", "", 1, 1)):
@@ -231,3 +237,48 @@ class QuestFlow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 200
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+
+
+class Photos(unittest.TestCase):
+    def setUp(self):
+        self.d, _ = fresh()
+        self.emp = who(self.d, "minjun")
+        self.tid = self.d.create(self.emp, "모니터가 안 켜져요", "전원 불빛만 깜빡입니다", 3, 1)
+
+    def test_attach_and_read(self):
+        aid = self.d.attach(self.emp, self.tid, "../../etc/passwd", JPEG)
+        path, mime = self.d.photo(self.emp, aid)
+        self.assertEqual(mime, "image/jpeg")
+        self.assertEqual(path.parent, self.d.photo_dir)
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        a = self.d.attachments(self.tid)[0]
+        self.assertNotIn("/", a["name"])
+        self.assertIn("photo", [e["kind"] for e in self.d.events(self.tid)])
+        tech = self.d.user(self.d.ticket(self.tid)["assignee_id"])
+        self.d.attach(tech, self.tid, "조치 후.png", PNG)
+        self.assertEqual(len(self.d.attachments(self.tid)), 2)
+
+    def test_rejects(self):
+        with self.assertRaises(Invalid):
+            self.d.attach(self.emp, self.tid, "x.jpg", b"<svg onload=alert(1)>")
+        with self.assertRaises(Invalid):
+            self.d.attach(self.emp, self.tid, "x.jpg", b"")
+        with self.assertRaises(Invalid):
+            self.d.attach(self.emp, self.tid, "x.jpg", JPEG + b"0" * (9 * 1024 * 1024))
+        other = who(self.d, "seoyeon")
+        with self.assertRaises(Invalid):
+            self.d.attach(other, self.tid, "x.jpg", JPEG)
+        aid = self.d.attach(self.emp, self.tid, "a.jpg", JPEG)
+        with self.assertRaises(Invalid):
+            self.d.photo(other, aid)
+        free_tech = next(u for u in self.d.users("tech") if u["id"] != self.d.ticket(self.tid)["assignee_id"])
+        with self.assertRaises(Denied):
+            self.d.attach(free_tech, self.tid, "x.jpg", JPEG)
+        for _ in range(7):
+            self.d.attach(self.emp, self.tid, "a.jpg", JPEG)
+        with self.assertRaises(Invalid):
+            self.d.attach(self.emp, self.tid, "a.jpg", JPEG)

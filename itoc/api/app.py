@@ -12,19 +12,20 @@ import os
 import secrets
 import threading
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from itoc.core import seed as seeding
-from itoc.core.desk import POLICIES, STATUSES, Denied, Desk, Invalid
+from itoc.core.desk import MAX_PHOTO, MAX_PHOTOS, POLICIES, STATUSES, Denied, Desk, Invalid
 from itoc.core.assign import DEFAULT_WEIGHTS, FACTOR_LABELS
-from itoc.core.game import BADGES, MIN_LEVEL, QUEST_XP
+from itoc.core.career import MIN_STAGE
 from itoc.core.store import Store
-from itoc.core.triage import CATEGORIES, RANKS, SLA_HOURS
+from itoc.core.triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 
 WEB = Path(__file__).resolve().parents[2] / "web" / "dist"
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
        "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
@@ -110,10 +111,9 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
 
     @app.get("/api/meta")
     def meta():
-        return {"categories": CATEGORIES, "ranks": RANKS, "sla_hours": SLA_HOURS, "statuses": STATUSES,
-                "policies": POLICIES, "factors": FACTOR_LABELS, "default_weights": DEFAULT_WEIGHTS,
-                "quest_xp": QUEST_XP, "min_level": MIN_LEVEL,
-                "badges": {k: {"name": v[0], "text": v[1]} for k, v in BADGES.items()}}
+        return {"categories": CATEGORIES, "ranks": RANKS, "codes": CODES, "hints": RANK_HINT, "sla_hours": SLA_HOURS,
+                "statuses": STATUSES, "policies": POLICIES, "factors": FACTOR_LABELS, "default_weights": DEFAULT_WEIGHTS,
+                "min_stage": MIN_STAGE, "max_photo": MAX_PHOTO, "max_photos": MAX_PHOTOS}
 
     # -- quests -------------------------------------------------------------
     @app.post("/api/triage/preview")
@@ -137,7 +137,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def ticket(request: Request, tid: int):
         u, t = me(request), desk.ticket(tid)
         if not t or not desk.can_see(u, t):
-            raise Invalid("퀘스트를 찾을 수 없습니다.")
+            raise Invalid("요청을 찾을 수 없습니다.")
         return desk.view(t, u, detail=True)
 
     @app.post("/api/tickets/{tid}/action")
@@ -170,16 +170,34 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         return desk.view(desk.ticket(tid), u, detail=True)
 
     # -- people, progress, guides ------------------------------------------
-    @app.get("/api/me/progress")
-    def progress(request: Request):
-        return desk.progress(me(request))
+    @app.get("/api/me/stats")
+    def my_stats(request: Request):
+        return desk.my_stats(me(request))
 
-    @app.get("/api/leaderboard")
-    def leaderboard(request: Request, role: str = "tech"):
-        me(request)
-        if role not in ("tech", "employee"):
-            raise Invalid("순위 종류가 올바르지 않습니다.")
-        return {"items": desk.leaderboard(role)}
+    @app.get("/api/admin/team")
+    def team(request: Request):
+        return desk.team_stats(me(request))
+
+    # -- photos -------------------------------------------------------------
+    @app.post("/api/tickets/{tid}/attachments")
+    async def upload(request: Request, tid: int):
+        u = me(request)
+        size = int(request.headers.get("content-length") or 0)
+        if size > MAX_PHOTO:
+            raise Invalid("사진은 한 장에 8MB 이하입니다.")
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_PHOTO:
+                raise Invalid("사진은 한 장에 8MB 이하입니다.")
+        name = unquote(request.headers.get("x-filename", "photo"))
+        aid = desk.attach(u, tid, name, bytes(data))
+        return {"id": aid, "ticket": desk.view(desk.ticket(tid), u, detail=True)}
+
+    @app.get("/api/attachments/{aid}")
+    def photo(request: Request, aid: int):
+        path, mime = desk.photo(me(request), aid)
+        return FileResponse(path, media_type=mime, headers={"Content-Disposition": "inline", "Cache-Control": "private, no-store"})
 
     @app.get("/api/guides")
     def guides(request: Request, category: str | None = None, q: str = ""):

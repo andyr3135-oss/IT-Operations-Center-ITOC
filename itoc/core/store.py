@@ -1,4 +1,4 @@
-"""SQLite store for people, quests, their timelines, guides and settings.
+"""SQLite store for people, tickets, their timelines, photos, guides and settings.
 
 Passwords and secrets are not stored: this local build signs people in
 through a one-time launch token and a persona chosen on screen.
@@ -17,7 +17,7 @@ create table if not exists users(
   role text not null check(role in ('employee','tech','admin')),
   dept text default '', title text default '', color text default '#4fd1c5',
   skills text default '{}', max_load integer default 4, on_shift integer default 1,
-  xp integer default 0, created text not null);
+  points integer default 0, created text not null);
 create table if not exists tickets(
   id integer primary key, title text not null, body text not null,
   category text not null, rank text not null, status text not null,
@@ -25,7 +25,7 @@ create table if not exists tickets(
   requester_id integer not null references users(id), assignee_id integer references users(id),
   assigned_by text default 'none', ai text default '{}',
   created text not null, updated text not null, due text, started text, resolved text, closed text,
-  solution text default '', rating integer, xp_awarded integer default 0, reopen_count integer default 0,
+  solution text default '', rating integer, reopen_count integer default 0,
   flags text default '[]');
 create table if not exists events(
   id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
@@ -36,14 +36,17 @@ create table if not exists training(
 create table if not exists guides(
   id integer primary key, category text not null, title text not null, steps text not null,
   author_id integer, uses integer default 0, created text not null, ticket_id integer);
-create table if not exists badges(
-  user_id integer not null, code text not null, at text not null, primary key(user_id, code));
-create table if not exists xp_log(
-  id integer primary key, user_id integer not null, ticket_id integer, amount integer not null,
-  reason text not null, at text not null);
+create table if not exists attachments(
+  id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
+  user_id integer not null references users(id), name text not null, mime text not null,
+  size integer not null, sha256 text not null, file text not null, created text not null);
+create table if not exists audit(
+  id integer primary key, user_id integer, ticket_id integer, action text not null,
+  detail text default '', at text not null);
 create table if not exists settings(key text primary key, value text not null);
 create index if not exists tickets_status on tickets(status);
 create index if not exists events_ticket on events(ticket_id);
+create index if not exists attachments_ticket on attachments(ticket_id);
 """
 
 JSON_COLS = {"skills", "ai", "flags", "data", "steps", "value"}

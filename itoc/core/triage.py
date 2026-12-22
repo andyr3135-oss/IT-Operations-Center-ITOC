@@ -25,7 +25,10 @@ CATEGORIES = {
 
 # Rank: S = live service or security incident, A = a team is blocked,
 # B = one person is blocked, C = inconvenience or request.
-RANKS = {"S": "S급 · 긴급 토벌", "A": "A급 · 팀 업무 중단", "B": "B급 · 개인 업무 중단", "C": "C급 · 불편·요청"}
+# Internal keys S/A/B/C; people see P1–P4.
+RANKS = {"S": "긴급", "A": "높음", "B": "보통", "C": "낮음"}
+CODES = {"S": "P1", "A": "P2", "B": "P3", "C": "P4"}
+RANK_HINT = {"S": "서비스 장애·보안 사고", "A": "팀 업무 중단", "B": "개인 업무 중단", "C": "불편·요청"}
 SLA_HOURS = {"S": 1, "A": 4, "B": 8, "C": 24}
 
 SEED = {
@@ -196,9 +199,9 @@ def rank(text: str, category: str, urgency: int, affected: int) -> tuple[str, li
             level = r
 
     if urgency >= 3:
-        at_least("B", "의뢰인이 ‘업무 중단’으로 표시")
+        at_least("B", "요청자가 ‘업무 중단’으로 표시")
     elif urgency == 2:
-        reasons.append("의뢰인이 ‘불편하지만 일은 가능’으로 표시")
+        reasons.append("요청자가 ‘업무는 가능’으로 표시")
     hit = [w for w in BLOCKED if w in t]   # endings: substring is right here
     if hit:
         at_least("B", f"업무가 막혔다는 표현 ‘{hit[0]}’")
@@ -213,13 +216,13 @@ def rank(text: str, category: str, urgency: int, affected: int) -> tuple[str, li
     if category != "security":
         sec = [w for w in SECURITY_SEVERE if has_word(t, w)]
         if sec:
-            at_least("A", f"보안 신호 ‘{sec[0]}’ · 분야와 관계없이 A급 이상")
+            at_least("A", f"보안 신호 ‘{sec[0]}’ · 분야와 관계없이 P2 이상")
     if category == "security":
         severe = [w for w in SECURITY_SEVERE if has_word(t, w) or w in t and w == "암호화됨"]
         if severe:
             at_least("S", f"보안 사고 징후 ‘{severe[0]}’")
         else:
-            at_least("A", "보안 의심은 최소 A급으로 다룸")
+            at_least("A", "보안 의심은 최소 P2로 다룸")
     if not reasons:
         reasons.append("업무 중단·다수 영향 신호 없음")
     return level, reasons

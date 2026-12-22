@@ -6,21 +6,24 @@ decision so a person can see why and change it.
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from . import assign, game, triage
+from . import assign, career, triage
 from .store import Store
-from .triage import CATEGORIES, RANKS, SLA_HOURS
+from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 
 STATUSES = {
     "new": "접수", "assigned": "배정", "in_progress": "진행 중", "on_hold": "보류",
     "resolved": "확인 대기", "closed": "완료",
 }
 OPEN = ("new", "assigned", "in_progress", "on_hold")
-POLICIES = {"auto": "AI 자동 배정", "review": "AI 추천 · 관리자 승인", "manual": "관리자 직접 배정"}
+POLICIES = {"auto": "자동 배정", "review": "추천 후 관리자 승인", "manual": "관리자 직접 배정"}
 DEFAULT_SETTINGS = {
     "ai_enabled": True,
     "threshold": 0.45,                       # below this the AI asks an admin
@@ -29,6 +32,22 @@ DEFAULT_SETTINGS = {
     "review_ranks": [],                      # ranks an admin always approves, e.g. ["S"]
     "reassign_off_shift": True,
 }
+
+
+MAX_PHOTO = 8 * 1024 * 1024     # bytes per photo after the app shrinks it
+MAX_PHOTOS = 8                   # per ticket
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def sniff(data: bytes) -> str | None:
+    """Trust the bytes, not the header the client sent."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class Invalid(ValueError):
@@ -99,10 +118,8 @@ class Desk:
             return None
         p = {"id": u["id"], "name": u["name"], "role": u["role"], "dept": u["dept"], "title": u["title"],
              "color": u["color"]}
-        g = game.progress(u["xp"], u["role"])
-        p.update(xp=g["xp"], level=g["level"], into=g["into"], span=g["span"], level_title=g["title"])
-        if full or u["role"] != "employee":
-            p.update(skills=u["skills"], on_shift=bool(u["on_shift"]), max_load=u["max_load"])
+        if u["role"] == "tech":
+            p.update(stage=career.stage(u["points"]), skills=u["skills"], on_shift=bool(u["on_shift"]), max_load=u["max_load"])
         return p
 
     def tech_stats(self):
@@ -115,7 +132,7 @@ class Desk:
             today_n = self.store.one("select count(*) n from events where kind='assigned' and at>=? and json_extract(data,'$.to')=?",
                                      (iso(today), u["id"]))["n"]
             by_cat = {r["category"]: r["n"] for r in closed}
-            out.append({"id": u["id"], "name": u["name"], "skills": u["skills"], "xp": u["xp"],
+            out.append({"id": u["id"], "name": u["name"], "skills": u["skills"], "xp": u["points"],
                         "on_shift": u["on_shift"], "max_load": u["max_load"], "open": open_n,
                         "closed_by_cat": by_cat, "closed_total": sum(by_cat.values()), "today": today_n})
         return out
@@ -147,8 +164,9 @@ class Desk:
     def view(self, t, user, detail=False):
         req, tech = self.user(t["requester_id"]), self.user(t["assignee_id"]) if t["assignee_id"] else None
         v = {k: t[k] for k in ("id", "title", "category", "rank", "status", "urgency", "affected", "created", "updated",
-                               "started", "resolved", "closed", "rating", "xp_awarded", "assigned_by", "reopen_count", "flags")}
-        v.update(category_label=CATEGORIES[t["category"]], rank_label=RANKS[t["rank"]], status_label=STATUSES[t["status"]],
+                               "started", "resolved", "closed", "rating", "assigned_by", "reopen_count", "flags")}
+        v.update(category_label=CATEGORIES[t["category"]], rank_label=RANKS[t["rank"]], rank_code=CODES[t["rank"]],
+                 status_label=STATUSES[t["status"]], photos=self.store.one("select count(*) n from attachments where ticket_id=?", (t["id"],))["n"],
                  requester=self.public(req), assignee=self.public(tech), sla=self.sla(t))
         ai = t["ai"] or {}
         v["ai"] = {"decision": ai.get("decision"), "confidence": (ai.get("classification") or {}).get("confidence"),
@@ -163,6 +181,7 @@ class Desk:
                 v["ai"] = {"decision": ai.get("decision"), "summary": ai.get("summary"),
                            "category": (ai.get("classification") or {}).get("category")}
             v["guides"] = self.guides(t["category"], t["title"] + " " + t["body"], 3)
+            v["attachments"] = self.attachments(t["id"])
         return v
 
     def list(self, user, scope="mine", status=None):
@@ -184,7 +203,58 @@ class Desk:
             rows = [r for r in rows if r["status"] == status]
         return [self.view(r, user) for r in rows]
 
-    # -- guides (공략집) ------------------------------------------------------
+    # -- photos -------------------------------------------------------------
+    @property
+    def photo_dir(self) -> Path:
+        d = self.store.path.parent / "attachments"
+        d.mkdir(mode=0o700, exist_ok=True)
+        return d
+
+    def attachments(self, tid):
+        return [{k: a[k] for k in ("id", "name", "mime", "size", "created", "user_id")} | {"by": (self.user(a["user_id"]) or {}).get("name")}
+                for a in self.store.q("select * from attachments where ticket_id=? order by id", (tid,))]
+
+    def can_attach(self, user, t):
+        return (t["requester_id"] == user["id"] or t["assignee_id"] == user["id"] or user["role"] == "admin")
+
+    def attach(self, user, tid, name, data: bytes):
+        t = self.ticket(tid)
+        if not t or not self.can_see(user, t):
+            raise Invalid("요청을 찾을 수 없습니다.")
+        if not self.can_attach(user, t):
+            raise Denied("요청자, 담당자, 관리자만 사진을 붙일 수 있습니다.")
+        if t["status"] == "closed":
+            raise Invalid("완료된 요청에는 사진을 붙일 수 없습니다.")
+        if not data:
+            raise Invalid("빈 파일입니다.")
+        if len(data) > MAX_PHOTO:
+            raise Invalid("사진은 한 장에 8MB 이하입니다.")
+        mime = sniff(data)
+        if not mime:
+            raise Invalid("JPEG, PNG, WebP 사진만 올릴 수 있습니다.")
+        if self.store.one("select count(*) n from attachments where ticket_id=?", (tid,))["n"] >= MAX_PHOTOS:
+            raise Invalid(f"사진은 요청 하나에 {MAX_PHOTOS}장까지입니다.")
+        digest = hashlib.sha256(data).hexdigest()
+        name = re.sub(r"[\x00-\x1f/\\\\]", "_", (name or "photo").strip())[:80] or "photo"
+        # Stored under a random name; the original name is only a label.
+        file = f"{os.urandom(12).hex()}.{IMAGE_TYPES[mime]}"
+        path = self.photo_dir / file
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        aid = self.store.insert("attachments", ticket_id=tid, user_id=user["id"], name=name, mime=mime, size=len(data),
+                                sha256=digest, file=file, created=iso(self.now()))
+        self.event(tid, user["id"], "photo", name, attachment=aid)
+        return aid
+
+    def photo(self, user, aid):
+        a = self.store.one("select * from attachments where id=?", (aid,))
+        t = self.ticket(a["ticket_id"]) if a else None
+        if not a or not self.can_see(user, t):
+            raise Invalid("사진을 찾을 수 없습니다.")
+        return self.photo_dir / a["file"], a["mime"]
+
+    # -- guides (해결 가이드) --------------------------------------------------
     def guides(self, category=None, text="", limit=20):
         rows = self.store.q("select * from guides" + (" where category=?" if category else "") + " order by uses desc, id",
                             (category,) if category else ())
@@ -196,15 +266,12 @@ class Desk:
     def self_fixed(self, user, guide_id):
         g = self.store.one("select * from guides where id=?", (guide_id,))
         if not g:
-            raise Invalid("공략을 찾을 수 없습니다.")
-        self.require(user, "employee")
-        today = iso(self.now().replace(hour=0, minute=0, second=0, microsecond=0))
-        if self.store.one("select 1 from xp_log where user_id=? and reason like '공략 %' and at>=?", (user["id"], today)):
-            raise Invalid("직접 해결 보상은 하루 한 번입니다. 고마워요!")
-        self.store.x("update guides set uses=uses+1 where id=?", (guide_id,))
-        self.reward(user, None, game.SELF_FIX_XP, f"공략 ‘{g['title']}’으로 직접 해결")
-        self.badge(user["id"], "self_fixer")
-        return {"xp": game.SELF_FIX_XP}
+            raise Invalid("가이드를 찾을 수 없습니다.")
+        # One count per person and guide: the number means "people it helped".
+        if not self.store.one("select 1 from audit where user_id=? and action='guide_solved' and detail=?", (user["id"], str(guide_id))):
+            self.store.x("update guides set uses=uses+1 where id=?", (guide_id,))
+            self.audit(user, None, "guide_solved", str(guide_id))
+        return {"ok": True}
 
     # -- preview & create ---------------------------------------------------
     def check_text(self, title, body):
@@ -221,13 +288,14 @@ class Desk:
         text = f"{title} {body}"
         c = self.model().classify(text)
         r, why = triage.rank(text, c.category, int(urgency), int(affected))
-        return {"classification": c.as_dict(), "rank": r, "rank_label": RANKS[r], "rank_reasons": why,
+        return {"classification": c.as_dict(), "rank": r, "rank_label": RANKS[r], "rank_code": CODES[r],
+                "rank_hint": RANK_HINT[r], "rank_reasons": why,
                 "sla_hours": SLA_HOURS[r], "guides": self.guides(c.category, text, 3),
                 "clear": c.confidence >= 0.6 and len(body) >= 15}
 
     def create(self, user, title, body, urgency=1, affected=1):
         if user["role"] != "employee":
-            raise Denied("퀘스트는 사원 모드에서 올립니다.")
+            raise Denied("요청은 사원 화면에서 접수합니다.")
         title, body = self.check_text(title, body)
         try:
             urgency, affected = int(urgency), int(affected)
@@ -242,17 +310,13 @@ class Desk:
             urgency=urgency, affected=affected, requester_id=user["id"], created=iso(now), updated=iso(now),
             due=iso(now + timedelta(hours=SLA_HOURS[p["rank"]])),
             ai={"classification": p["classification"], "rank_reasons": p["rank_reasons"]})
-        self.event(tid, user["id"], "created", "퀘스트를 올렸습니다.")
-        self.reward(user, tid, game.REPORT_XP, "퀘스트 의뢰")
-        self.badge(user["id"], "first_report")
-        if p["clear"]:
-            self.badge(user["id"], "clear_report")
+        self.event(tid, user["id"], "created", "요청을 접수했습니다.")
         self.dispatch(tid)
         return tid
 
     # -- AI dispatch --------------------------------------------------------
     def dispatch(self, tid, reason="new"):
-        """Run the AI on one quest and act according to the admin's policy."""
+        """Run the classifier on one ticket and act according to the admin's policy."""
         t = self.ticket(tid)
         s = self.settings()
         cls = (t["ai"] or {}).get("classification") or self.model().classify(t["title"] + " " + t["body"]).as_dict()
@@ -260,15 +324,15 @@ class Desk:
         top = next((c for c in cands if c.eligible), None)
         policy = s["policies"].get(t["category"], "auto")
         if not s["ai_enabled"]:
-            decision, why = "paused", "관리자가 AI 자동 배정을 멈췄습니다."
+            decision, why = "paused", "관리자가 자동 배정을 중지했습니다."
         elif policy == "manual":
             decision, why = "manual", f"{CATEGORIES[t['category']]}는 관리자가 직접 배정하도록 정해져 있습니다."
         elif cls["confidence"] < s["threshold"] and t["category"] == cls["category"]:
             decision, why = "review", f"분야 판단 확신도 {cls['confidence']:.0%}가 기준 {s['threshold']:.0%}보다 낮습니다."
         elif top is None:
-            decision, why = "review", "지금 배정할 수 있는 담당자가 없습니다(근무·슬롯·레벨·분야)."
+            decision, why = "review", "지금 배정할 수 있는 담당자가 없습니다(근무·처리량·숙련·분야)."
         elif policy == "review" or t["rank"] in s["review_ranks"]:
-            decision, why = "review", ("이 분야는 관리자 승인 후 배정합니다." if policy == "review" else f"{t['rank']}급은 관리자 승인 후 배정합니다.")
+            decision, why = "review", ("이 분야는 관리자 승인 후 배정합니다." if policy == "review" else f"{CODES[t['rank']]}은 관리자 승인 후 배정합니다.")
         else:
             decision, why = "auto", "정책에 따라 점수가 가장 높은 담당자에게 자동 배정했습니다."
         summary = (f"{top.name} · {', '.join(top.reasons[:2])}" if top else "추천 담당자 없음")
@@ -280,7 +344,7 @@ class Desk:
         self.event(tid, None, "ai", why, decision=decision, suggested=top.user_id if top else None,
                    confidence=cls["confidence"])
         if decision == "auto":
-            self.assign(tid, top.user_id, "ai", f"AI 배정 · {', '.join(top.reasons[:3])}")
+            self.assign(tid, top.user_id, "ai", f"자동 배정 · {', '.join(top.reasons[:3])}")
         return decision
 
     def assign(self, tid, tech_id, by, reason, actor=None):
@@ -289,7 +353,7 @@ class Desk:
         if not tech or tech["role"] != "tech":
             raise Invalid("담당자를 찾을 수 없습니다.")
         if t["status"] in ("resolved", "closed"):
-            raise Invalid("이미 해결된 퀘스트입니다.")
+            raise Invalid("이미 해결된 요청입니다.")
         status = "assigned" if t["status"] in ("new", "assigned") else t["status"]
         self.store.update("tickets", tid, assignee_id=tech_id, assigned_by=by, status=status, updated=iso(self.now()))
         self.event(tid, actor, "assigned", reason, to=tech_id, frm=t["assignee_id"], by=by)
@@ -304,14 +368,14 @@ class Desk:
         t = self.ticket(tid)
         sug = (t["ai"] or {}).get("suggested")
         if not sug:
-            raise Invalid("AI 추천 담당자가 없습니다. 직접 고르세요.")
-        self.assign(tid, sug, "admin_approved", "관리자가 AI 추천을 승인했습니다.", user["id"])
+            raise Invalid("추천 담당자가 없습니다. 직접 고르세요.")
+        self.assign(tid, sug, "admin_approved", "관리자가 자동 추천을 승인했습니다.", user["id"])
 
     def override(self, user, tid, tech_id, reason):
         self.require(user, "admin")
         reason = (reason or "").strip()
         if len(reason) < 2:
-            raise Invalid("배정을 바꾸는 이유를 적어 주세요. AI 점검에 쓰입니다.")
+            raise Invalid("배정을 바꾸는 이유를 적어 주세요. 자동 배정 점검에 쓰입니다.")
         t = self.ticket(tid)
         sug = (t["ai"] or {}).get("suggested")
         by = "admin" if sug != int(tech_id) else "admin_approved"
@@ -322,7 +386,7 @@ class Desk:
     def reclassify(self, user, tid, category, rank, reason):
         self.require(user, "admin", "tech")
         if category not in CATEGORIES or rank not in RANKS:
-            raise Invalid("분야 또는 등급이 올바르지 않습니다.")
+            raise Invalid("분야 또는 우선순위가 올바르지 않습니다.")
         t = self.ticket(tid)
         if (category, rank) == (t["category"], t["rank"]):
             return
@@ -340,7 +404,7 @@ class Desk:
         self.require(user, "admin")
         t = self.ticket(tid)
         if t["status"] not in OPEN:
-            raise Invalid("진행 중인 퀘스트만 다시 배정할 수 있습니다.")
+            raise Invalid("처리 중인 요청만 다시 배정할 수 있습니다.")
         return self.dispatch(tid, "admin")
 
     def update_settings(self, user, patch: dict):
@@ -372,7 +436,7 @@ class Desk:
         for k, v in changed.items():
             self.store.put_setting(k, v)
         if changed:
-            self.store.insert("xp_log", user_id=user["id"], amount=0, reason="설정 변경 " + ", ".join(changed), at=iso(self.now()))
+            self.audit(user, None, "settings", ", ".join(changed))
         return self.settings()
 
     def update_tech(self, user, uid, patch):
@@ -400,7 +464,7 @@ class Desk:
         return self.public(self.user(uid))
 
     def hand_off(self, uid):
-        """Quests not yet started by someone who went off shift go back to the AI."""
+        """Tickets not yet started by someone who went off shift go back to the AI."""
         for t in self.store.q("select * from tickets where assignee_id=? and status='assigned'", (uid,)):
             self.event(t["id"], None, "handoff", "담당자가 근무를 마쳐 다시 배정합니다.")
             self.store.update("tickets", t["id"], assignee_id=None, status="new", assigned_by="none")
@@ -411,17 +475,18 @@ class Desk:
         data = data or {}
         t = self.ticket(tid)
         if not t or not self.can_see(user, t):
-            raise Invalid("퀘스트를 찾을 수 없습니다.")
+            raise Invalid("요청을 찾을 수 없습니다.")
         mine = t["assignee_id"] == user["id"]
         now = iso(self.now())
         if action == "claim":
             self.require(user, "tech")
             if t["status"] != "new":
-                raise Invalid("아직 배정되지 않은 퀘스트만 자원할 수 있습니다.")
+                raise Invalid("아직 배정되지 않은 요청만 직접 맡을 수 있습니다.")
             u = next(x for x in self.tech_stats() if x["id"] == user["id"])
-            if game.level(u["xp"]) < game.MIN_LEVEL[t["rank"]]:
-                raise Invalid(f"{t['rank']}급은 Lv.{game.MIN_LEVEL[t['rank']]}부터 자원할 수 있습니다.")
-            self.assign(tid, user["id"], "self", "담당자가 자원했습니다.", user["id"])
+            need = career.MIN_STAGE[t["rank"]]
+            if career.stage(u["xp"]) < need:
+                raise Invalid(f"{CODES[t['rank']]} 요청은 숙련 {need}단계부터 맡을 수 있습니다.")
+            self.assign(tid, user["id"], "self", "담당자가 직접 맡았습니다.", user["id"])
         elif action == "start":
             if not mine or t["status"] not in ("assigned", "on_hold"):
                 raise Invalid("배정된 담당자만 시작할 수 있습니다.")
@@ -432,7 +497,7 @@ class Desk:
                 raise Invalid("진행 중인 담당자만 보류할 수 있습니다.")
             note = (data.get("note") or "").strip()
             if not note:
-                raise Invalid("의뢰인에게 무엇이 필요한지 적어 주세요.")
+                raise Invalid("요청자에게 무엇이 필요한지 적어 주세요.")
             self.store.update("tickets", tid, status="on_hold", updated=now)
             self.event(tid, user["id"], "hold", note[:500])
         elif action == "resolve":
@@ -447,18 +512,16 @@ class Desk:
                 steps = [s.strip() for s in re.split(r"\n+", sol) if s.strip()][:10]
                 self.store.insert("guides", category=t["category"], title=t["title"][:80], steps=steps,
                                   author_id=user["id"], created=now, ticket_id=tid)
-                self.reward(user, tid, game.GUIDE_XP, "공략집 작성")
-                self.badge(user["id"], "guide_writer")
         elif action == "confirm":
             if t["requester_id"] != user["id"] or t["status"] != "resolved":
-                raise Invalid("의뢰인이 해결을 확인할 수 있습니다.")
+                raise Invalid("요청자만 해결을 확인할 수 있습니다.")
             rating = int(data.get("rating") or 0)
             if not 1 <= rating <= 5:
                 raise Invalid("평점은 1~5입니다.")
             self.close(t, user, rating)
         elif action == "reopen":
             if t["requester_id"] != user["id"] or t["status"] != "resolved":
-                raise Invalid("확인 대기 중인 퀘스트만 다시 열 수 있습니다.")
+                raise Invalid("확인 대기 중인 요청만 다시 열 수 있습니다.")
             why = (data.get("note") or "").strip()
             if not why:
                 raise Invalid("무엇이 아직 안 되는지 적어 주세요.")
@@ -471,70 +534,58 @@ class Desk:
             self.event(tid, user["id"], "comment", text)
             if t["status"] == "on_hold" and t["requester_id"] == user["id"]:
                 self.store.update("tickets", tid, status="in_progress", updated=now)
-                self.event(tid, None, "resumed", "의뢰인이 답해 다시 진행합니다.")
+                self.event(tid, None, "resumed", "요청자가 답해 다시 진행합니다.")
         else:
             raise Invalid("알 수 없는 동작입니다.")
         return self.view(self.ticket(tid), user, detail=True)
 
     def close(self, t, requester, rating):
         now = self.now()
-        sla = self.sla(t)
-        within = sla is not None and not sla["breached"]
-        xp, why = game.quest_xp(t["rank"], within, rating)
-        self.store.update("tickets", t["id"], status="closed", closed=iso(now), rating=rating, xp_awarded=xp, updated=iso(now))
-        self.event(t["id"], requester["id"], "closed", f"평점 {rating}", rating=rating)
-        tech = self.user(t["assignee_id"])
-        if tech:
-            self.reward(tech, t["id"], xp, " · ".join(why))
-            self.badge(tech["id"], "first_clear")
-            if t["rank"] == "S":
-                self.badge(tech["id"], "s_clear")
-            if now.astimezone().hour >= 22:
-                self.badge(tech["id"], "night_owl")
-            last = self.store.q("select * from tickets where assignee_id=? and status='closed' order by closed desc limit 5", (tech["id"],))
-            if len(last) == 5 and all(not self.sla(x)["breached"] for x in last):
-                self.badge(tech["id"], "sla_streak_5")
-            fives = self.store.one("select count(*) n from tickets where assignee_id=? and rating=5", (tech["id"],))["n"]
-            if fives >= 3:
-                self.badge(tech["id"], "five_star_3")
-        self.reward(requester, t["id"], game.CONFIRM_XP, "해결 확인·평가")
-        self.badge(requester["id"], "reviewer")
+        self.store.update("tickets", t["id"], status="closed", closed=iso(now), rating=rating, updated=iso(now))
+        self.event(t["id"], requester["id"], "closed", f"만족도 {rating}/5", rating=rating)
+        if t["assignee_id"]:
+            # Experience feeds routing only (who may take P1/P2).
+            self.store.x("update users set points=points+? where id=?", (career.POINTS[t["rank"]], t["assignee_id"]))
         self.learn(t["title"] + " " + t["body"], t["category"], "closed", t["id"])
 
-    # -- rewards ------------------------------------------------------------
-    def reward(self, user, tid, amount, reason):
-        self.store.x("update users set xp=xp+? where id=?", (amount, user["id"]))
-        self.store.insert("xp_log", user_id=user["id"], ticket_id=tid, amount=amount, reason=reason, at=iso(self.now()))
+    def audit(self, user, tid, action, detail=""):
+        self.store.insert("audit", user_id=user["id"] if user else None, ticket_id=tid, action=action,
+                          detail=detail[:500], at=iso(self.now()))
 
-    def badge(self, uid, code):
-        self.store.x("insert or ignore into badges(user_id,code,at) values(?,?,?)", (uid, code, iso(self.now())))
+    # -- performance --------------------------------------------------------
+    def performance(self, uid, since):
+        """Work numbers for one technician since a time: what a team lead reviews."""
+        rows = self.store.q("select * from tickets where assignee_id=? and resolved>=?", (uid, since))
+        done = [t for t in rows if t["status"] in ("resolved", "closed")]
+        within = [t for t in done if not self.sla(t)["breached"]]
+        rated = [t["rating"] for t in done if t["rating"]]
+        hours = [(parse(t["resolved"]) - parse(t["created"])).total_seconds() / 3600 for t in done]
+        open_rows = self.store.q(f"select * from tickets where assignee_id=? and status in {OPEN}", (uid,))
+        return {
+            "resolved": len(done),
+            "sla_rate": round(len(within) / len(done), 3) if done else None,
+            "rating": round(sum(rated) / len(rated), 2) if rated else None,
+            "avg_hours": round(sum(hours) / len(hours), 1) if hours else None,
+            "open": len(open_rows),
+            "late_open": sum(1 for t in open_rows if self.sla(t)["breached"]),
+            "reopened": sum(1 for t in rows if t["reopen_count"]),
+            "guides": self.store.one("select count(*) n from guides where author_id=? and created>=?", (uid, since))["n"],
+        }
 
-    def progress(self, user):
-        u = self.user(user["id"])
-        p = self.public(u, full=True)
-        p["badges"] = [{"code": b["code"], "name": game.BADGES[b["code"]][0], "text": game.BADGES[b["code"]][1], "at": b["at"]}
-                       for b in self.store.q("select * from badges where user_id=? order by at", (u["id"],))]
-        p["log"] = self.store.q("select * from xp_log where user_id=? and amount>0 order by id desc limit 12", (u["id"],))
-        if u["role"] == "tech":
-            today = iso(self.now().replace(hour=0, minute=0, second=0, microsecond=0))
-            stats = {
-                "closed_today": self.store.one("select count(*) n from tickets where assignee_id=? and status='closed' and closed>=?", (u["id"], today))["n"],
-                "late_open": sum(1 for t in self.store.q(f"select * from tickets where assignee_id=? and status in {OPEN}", (u["id"],)) if self.sla(t)["breached"]),
-                "guides_today": self.store.one("select count(*) n from guides where author_id=? and created>=?", (u["id"], today))["n"],
-            }
-            p["missions"] = game.missions(stats)
-        return p
+    def month_start(self):
+        return iso(self.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0))
 
-    def leaderboard(self, role="tech"):
-        start = iso(self.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0))
-        rows = self.store.q("""select u.id, sum(l.amount) xp from xp_log l join users u on u.id=l.user_id
-                               where u.role=? and l.at>=? group by u.id order by xp desc""", (role, start))
-        out = []
-        for i, r in enumerate(rows, 1):
-            u = self.user(r["id"])
-            closed = self.store.one("select count(*) n, avg(rating) r from tickets where assignee_id=? and closed>=?", (u["id"], start))
-            out.append({"place": i, "season_xp": r["xp"], "closed": closed["n"], "rating": round(closed["r"] or 0, 2), **self.public(u)})
-        return out
+    def my_stats(self, user):
+        self.require(user, "tech")
+        return {"me": self.public(self.user(user["id"])), "month": self.performance(user["id"], self.month_start()),
+                "recent": [self.view(t, user) for t in self.store.q(
+                    "select * from tickets where assignee_id=? and status in ('resolved','closed') order by resolved desc limit 8",
+                    (user["id"],))]}
+
+    def team_stats(self, user):
+        self.require(user, "admin")
+        since = self.month_start()
+        return {"since": since, "items": [{**self.public(u), **self.performance(u["id"], since)} for u in self.users("tech")]}
 
     # -- SLA watch ----------------------------------------------------------
     def tick(self):

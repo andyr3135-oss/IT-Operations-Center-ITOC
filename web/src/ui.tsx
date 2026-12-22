@@ -1,12 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import { Bot, Clock, Hourglass, Users } from "lucide-react";
-import type { Meta, Person, Quest, Sla } from "./api";
+import { Bot, Camera, Clock, Hourglass, ImagePlus, Users, X } from "lucide-react";
+import type { Meta, Person, Ticket, Sla } from "./api";
 
 // ---- shared app context ------------------------------------------------------
 export interface Ctx {
   me: Person;
   meta: Meta;
-  toast: (text: string, kind?: "ok" | "bad" | "xp") => void;
+  toast: (text: string, kind?: "ok" | "bad") => void;
   refreshMe: () => Promise<void>;
   tick: number; // bumps when data changed somewhere, so views reload
   bump: () => void;
@@ -36,9 +36,14 @@ export function useToasts() {
 }
 
 // ---- small pieces ------------------------------------------------------------
-export const Rank = ({ r, lg }: { r: string; lg?: boolean }) => (
-  <span className={`rank ${r}${lg ? " lg" : ""}`} title={`${r}급`} aria-label={`${r}급`}>{r}</span>
-);
+export function Prio({ r, full }: { r: string; full?: boolean }) {
+  const { meta } = useApp();
+  return (
+    <span className={`prio ${r}`} title={`${meta.codes[r]} ${meta.ranks[r]} · ${meta.hints[r]}`}>
+      {meta.codes[r]}{full && <span>{meta.ranks[r]}</span>}
+    </span>
+  );
+}
 
 export const Avatar = ({ p, size }: { p: Pick<Person, "name" | "color">; size?: "sm" | "lg" }) => (
   <span className={`avatar${size ? " " + size : ""}`} ref={(el) => el?.style.setProperty("--c", p.color)} aria-hidden="true">
@@ -49,12 +54,6 @@ export const Avatar = ({ p, size }: { p: Pick<Person, "name" | "color">; size?: 
 export function Fill({ pct, className = "" }: { pct: number; className?: string }) {
   return <i className={className} ref={(el) => { if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`; }} />;
 }
-
-export const XpBar = ({ p }: { p: Person }) => (
-  <div className="xp" role="progressbar" aria-label="경험치" aria-valuemin={0} aria-valuemax={p.span} aria-valuenow={p.into}>
-    <Fill pct={(p.into / Math.max(1, p.span)) * 100} />
-  </div>
-);
 
 export function duration(sec: number) {
   const s = Math.abs(sec);
@@ -76,7 +75,9 @@ export function clock(iso?: string | null) {
   return new Date(iso).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Live countdown to the promised time. */
+export const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v * 100)}%`);
+
+/** Live countdown to the target time. */
 export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
   const [, setNow] = useState(0);
   useEffect(() => {
@@ -90,10 +91,10 @@ export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
   const used = done ? sla.used : Math.min(1.5, 1 - left / Math.max(1, total));
   const kind = left < 0 ? "bad" : used >= 0.75 ? "warn" : "ok";
   return (
-    <span className="row" title={`약속 시간 ${clock(sla.due)}`}>
+    <span className="row" title={`목표 시간 ${clock(sla.due)}`}>
       <span className={`timer ${kind}`}>
         <Hourglass size={13} aria-hidden="true" />
-        {done ? (sla.breached ? "시간 초과로 해결" : "시간 안에 해결") : left < 0 ? `${duration(left)} 초과` : `${duration(left)} 남음`}
+        {done ? (sla.breached ? "목표 시간 초과 후 해결" : "목표 시간 안에 해결") : left < 0 ? `${duration(left)} 초과` : `${duration(left)} 남음`}
       </span>
       {!done && (
         <span className={`slabar ${kind}`} aria-hidden="true"><Fill pct={used * 100} /></span>
@@ -102,18 +103,18 @@ export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
   );
 }
 
-const STAGES = ["접수", "AI 판정", "배정", "진행", "완료"];
-export function stageOf(q: Quest) {
+const STAGES = ["접수", "자동 분류", "배정", "처리", "완료"];
+export function stageOf(q: Ticket) {
   if (q.status === "closed") return 5;
   if (q.status === "resolved") return 4;
   if (q.status === "in_progress" || q.status === "on_hold") return 3;
   if (q.status === "assigned") return 2;
   return q.ai?.decision ? 1 : 0;
 }
-export function Track({ q }: { q: Quest }) {
+export function Track({ q }: { q: Ticket }) {
   const at = stageOf(q);
   return (
-    <ol className="track" aria-label="진행 단계">
+    <ol className="track" aria-label="처리 단계">
       {STAGES.map((s, i) => (
         <li key={s} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>
           {i === 4 && q.status === "resolved" ? "확인 대기" : s}
@@ -124,10 +125,10 @@ export function Track({ q }: { q: Quest }) {
 }
 
 const DECISION: Record<string, [string, string]> = {
-  auto: ["AI 자동 배정", "ai"],
+  auto: ["자동 배정", "ai"],
   review: ["승인 대기", "warn"],
-  manual: ["직접 배정 대기", "warn"],
-  paused: ["AI 정지 중", "bad"],
+  manual: ["수동 배정 대기", "warn"],
+  paused: ["자동 배정 중지", "bad"],
 };
 export const Decision = ({ d }: { d?: string }) =>
   d && DECISION[d] ? (
@@ -135,21 +136,22 @@ export const Decision = ({ d }: { d?: string }) =>
   ) : null;
 
 const STATUS_KIND: Record<string, string> = { new: "warn", assigned: "info", in_progress: "info", on_hold: "warn", resolved: "ok", closed: "" };
-export const Status = ({ q }: { q: Quest }) => <span className={`tag ${STATUS_KIND[q.status] || ""}`}>{q.status_label}</span>;
+export const Status = ({ q }: { q: Ticket }) => <span className={`tag ${STATUS_KIND[q.status] || ""}`}>{q.status_label}</span>;
 
-export function QuestCard({ q, show = "assignee" }: { q: Quest; show?: "assignee" | "requester" }) {
+export function TicketCard({ q, show = "assignee" }: { q: Ticket; show?: "assignee" | "requester" }) {
   const done = q.status === "resolved" || q.status === "closed";
   const cls = q.sla && !done ? (q.sla.breached ? " breach" : q.sla.used >= 0.75 ? " risk" : "") : "";
   const who = show === "assignee" ? q.assignee : q.requester;
   return (
-    <a className={`quest${cls}`} href={`#/quest/${q.id}`}>
-      <Rank r={q.rank} />
+    <a className={`quest${cls}`} href={`#/ticket/${q.id}`}>
+      <Prio r={q.rank} />
       <div className="grow">
         <div className="t">{q.title}</div>
         <div className="meta">
           <span className="mono">#{q.id}</span>
           <span>{q.category_label}</span>
           {q.affected > 1 && <span className="row"><Users size={12} aria-hidden="true" />{q.affected}명</span>}
+          {q.photos > 0 && <span className="row"><Camera size={12} aria-hidden="true" />{q.photos}</span>}
           <span className="row"><Clock size={12} aria-hidden="true" />{ago(q.created)}</span>
           {q.status === "new" && <Decision d={q.ai?.decision} />}
         </div>
@@ -202,3 +204,114 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): [T | null, ()
 
 export const Loading = ({ err }: { err?: string }) =>
   err ? <div className="callout bad">{err}</div> : <div className="empty pulse">불러오는 중…</div>;
+
+// ---- photos ------------------------------------------------------------------
+/** Shrink a camera photo to at most 1920 px as JPEG. Re-encoding also drops
+ *  EXIF data such as the GPS position of the phone. */
+export async function shrink(file: File): Promise<Blob> {
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(`${file.name}: 이 형식의 사진은 열 수 없습니다. JPEG나 PNG로 찍어 주세요.`);
+  }
+  const scale = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+  if (!blob) throw new Error(`${file.name}: 사진을 변환하지 못했습니다.`);
+  return blob;
+}
+
+export interface Picked { id: number; name: string; blob: Blob; url: string }
+
+/** Camera + gallery buttons with previews. The parent uploads the blobs. */
+export function PhotoPicker({ items, setItems, max }: { items: Picked[]; setItems: (f: (xs: Picked[]) => Picked[]) => void; max: number }) {
+  const { toast } = useApp();
+  const add = async (files: FileList | null) => {
+    if (!files) return;
+    for (const f of Array.from(files)) {
+      try {
+        const blob = await shrink(f);
+        setItems((xs) => (xs.length >= max ? xs : [...xs, { id: Date.now() + Math.random(), name: f.name.replace(/\.[^.]+$/, "") + ".jpg", blob, url: URL.createObjectURL(blob) }]));
+      } catch (e) {
+        toast((e as Error).message, "bad");
+      }
+    }
+  };
+  const remove = (id: number) => setItems((xs) => xs.filter((x) => { if (x.id === id) URL.revokeObjectURL(x.url); return x.id !== id; }));
+  return (
+    <div className="stack tight">
+      <div className="row">
+        <label className="btn">
+          <Camera size={16} aria-hidden="true" />사진 찍기
+          <input type="file" accept="image/*" capture="environment" className="sr" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        </label>
+        <label className="btn">
+          <ImagePlus size={16} aria-hidden="true" />사진 선택
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple className="sr" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        </label>
+        <span className="small muted">{items.length}/{max}장 · 위치 정보는 지워서 올립니다</span>
+      </div>
+      {items.length > 0 && (
+        <div className="thumbs">
+          {items.map((x) => (
+            <figure key={x.id} className="thumb">
+              <img src={x.url} alt={x.name} />
+              <button type="button" className="thumb-x" onClick={() => remove(x.id)} aria-label={`${x.name} 빼기`}><X size={14} aria-hidden="true" /></button>
+            </figure>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Gallery({ items }: { items: { id: number; name: string; by?: string; created: string }[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    if (open == null) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open]);
+  const cur = items.find((x) => x.id === open);
+  return (
+    <>
+      <div className="thumbs">
+        {items.map((a) => (
+          <button type="button" key={a.id} className="thumb" onClick={() => setOpen(a.id)} aria-label={`${a.name} 크게 보기`}>
+            <img src={`/api/attachments/${a.id}`} alt={a.name} loading="lazy" />
+            <span className="thumb-cap">{a.by} · {ago(a.created)}</span>
+          </button>
+        ))}
+      </div>
+      {cur && (
+        <div className="lightbox" role="dialog" aria-modal="true" aria-label={cur.name} onClick={() => setOpen(null)}>
+          <img src={`/api/attachments/${cur.id}`} alt={cur.name} onClick={(e) => e.stopPropagation()} />
+          <div className="lightbox-bar" onClick={(e) => e.stopPropagation()}>
+            <span className="small">{cur.name} · {cur.by} · {clock(cur.created)}</span>
+            <a className="btn small" href={`/api/attachments/${cur.id}`} target="_blank" rel="noreferrer">원본 열기</a>
+            <button className="btn small" onClick={() => setOpen(null)} autoFocus>닫기</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export async function uploadPhotos(tid: number, items: Picked[]) {
+  for (const x of items) {
+    const res = await fetch(`/api/tickets/${tid}/attachments`, {
+      method: "POST", credentials: "same-origin", body: x.blob,
+      headers: { "Content-Type": "image/jpeg", "X-ITOC": "1", "X-Filename": encodeURIComponent(x.name) },
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.error || "사진을 올리지 못했습니다.");
+    }
+  }
+}

@@ -22,7 +22,7 @@ PEOPLE = [
      {"network": 5, "security": 5, "account": 3, "hardware": 2}),
     ("yuna", "이유나", "tech", "IT지원팀", "개발 환경 엔지니어", "#9f7aea",
      {"devenv": 5, "software": 4, "devkit": 3, "account": 2}),
-    ("junseo", "오준서", "tech", "IT지원팀", "헬프데스크 기사", "#ed8936",
+    ("junseo", "오준서", "tech", "IT지원팀", "헬프데스크 엔지니어", "#ed8936",
      {"hardware": 5, "software": 4, "account": 4, "network": 2, "devkit": 2}),
     ("sora", "임소라", "tech", "IT지원팀", "디바이스 랩 매니저", "#ed64a6",
      {"devkit": 5, "hardware": 3, "software": 2}),
@@ -33,10 +33,10 @@ GUIDES = [
     ("network", "VPN이 연결되지 않을 때", ["VPN 앱을 완전히 종료한 뒤 다시 실행합니다.", "사내 계정으로 다시 로그인하고 OTP를 새로 입력합니다.", "그래도 안 되면 다른 네트워크(휴대폰 테더링)로 접속해 봅니다."]),
     ("account", "비밀번호를 잊었을 때", ["사내 포털 로그인 화면의 ‘비밀번호 재설정’을 누릅니다.", "등록된 휴대폰으로 받은 코드를 입력합니다.", "새 비밀번호는 12자 이상, 이전 5개와 다르게 정합니다."]),
     ("hardware", "모니터 하나가 인식되지 않을 때", ["케이블 양쪽을 뽑았다가 다시 끼웁니다.", "Windows+P에서 ‘확장’을 고릅니다.", "다른 포트(HDMI↔DP)로 바꿔 봅니다."]),
-    ("software", "프로그램이 업데이트 후 실행되지 않을 때", ["PC를 재시작합니다.", "회사 소프트웨어 센터에서 ‘복구’를 실행합니다.", "그래도 안 되면 오류 화면을 캡처해 퀘스트로 올립니다."]),
-    ("devenv", "빌드가 셰이더 캐시 오류로 실패할 때", ["에디터를 닫고 DerivedDataCache 폴더를 비웁니다.", "Perforce에서 최신 리비전으로 동기화합니다.", "빌드를 다시 실행하고 첫 오류 줄을 퀘스트에 붙입니다."]),
-    ("devkit", "테스트폰을 빌리고 싶을 때", ["디바이스 랩 대여 목록에서 기종과 OS를 확인합니다.", "대여 기간(최대 2주)과 프로젝트명을 퀘스트에 적습니다.", "반납할 때 초기화하지 말고 랩 선반에 둡니다."]),
-    ("security", "피싱 메일이 의심될 때", ["링크를 누르지 말고 메일을 지우지도 마세요.", "메일 클라이언트의 ‘피싱 신고’를 누릅니다.", "이미 눌렀다면 바로 S급 퀘스트를 올리고 PC를 네트워크에서 분리합니다."]),
+    ("software", "프로그램이 업데이트 후 실행되지 않을 때", ["PC를 재시작합니다.", "회사 소프트웨어 센터에서 ‘복구’를 실행합니다.", "그래도 안 되면 오류 화면을 사진으로 찍어 요청에 붙입니다."]),
+    ("devenv", "빌드가 셰이더 캐시 오류로 실패할 때", ["에디터를 닫고 DerivedDataCache 폴더를 비웁니다.", "Perforce에서 최신 리비전으로 동기화합니다.", "빌드를 다시 실행하고 첫 오류 줄을 요청에 붙입니다."]),
+    ("devkit", "테스트폰을 빌리고 싶을 때", ["디바이스 랩 대여 목록에서 기종과 OS를 확인합니다.", "대여 기간(최대 2주)과 프로젝트명을 요청에 적습니다.", "반납할 때 초기화하지 말고 랩 선반에 둡니다."]),
+    ("security", "피싱 메일이 의심될 때", ["링크를 누르지 말고 메일을 지우지도 마세요.", "메일 클라이언트의 ‘피싱 신고’를 누릅니다.", "이미 눌렀다면 바로 긴급 요청을 접수하고 PC를 네트워크에서 분리합니다."]),
     ("network", "와이파이가 자주 끊길 때", ["사내 무선 프로필을 삭제하고 다시 연결합니다.", "자리 근처 AP 번호(천장 스티커)를 확인해 적습니다.", "같은 자리의 동료도 끊기는지 물어봅니다."]),
 ]
 
@@ -94,7 +94,7 @@ def seed(desk: Desk) -> None:
                                       created=iso(clock()))
         # Seasoned technicians: earlier work shows as experience.
         for login, xp in (("taeho", 1800), ("yuna", 1300), ("junseo", 700), ("sora", 300)):
-            store.x("update users set xp=? where id=?", (xp, ids[login]))
+            store.x("update users set points=? where id=?", (xp, ids[login]))
         for cat, title, steps in GUIDES:
             store.insert("guides", category=cat, title=title, steps=steps, author_id=ids["junseo"], created=iso(clock()))
         for ago, who, title, body, urg, aff, flow in HISTORY:
@@ -103,7 +103,7 @@ def seed(desk: Desk) -> None:
             t = desk.ticket(tid)
             if not t["assignee_id"]:
                 tech = (t["ai"] or {}).get("suggested") or ids["junseo"]
-                desk.assign(tid, tech, "admin_approved", "관리자가 AI 추천을 승인했습니다.", ids["gm"])
+                desk.assign(tid, tech, "admin_approved", "관리자가 자동 추천을 승인했습니다.", ids["gm"])
             for step in flow:
                 act, mins = step.split(":")
                 clock.offset -= timedelta(minutes=int(mins))
@@ -111,7 +111,7 @@ def seed(desk: Desk) -> None:
                 if act == "close":
                     desk.act(desk.user(t["requester_id"]), tid, "confirm", {"rating": int(mins)})
                 elif act == "resolve":
-                    desk.act(desk.user(t["assignee_id"]), tid, "resolve", {"solution": "원인을 확인하고 조치했습니다.\n같은 증상이면 공략집을 먼저 확인하세요."})
+                    desk.act(desk.user(t["assignee_id"]), tid, "resolve", {"solution": "원인을 확인하고 조치했습니다.\n같은 증상이면 해결 가이드를 먼저 확인하세요."})
                 else:
                     desk.act(desk.user(t["assignee_id"]), tid, act)
         for ago, who, title, body, urg, aff in OPEN_NOW:
