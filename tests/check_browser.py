@@ -27,8 +27,8 @@ SIZES = [(390, 844), (768, 1024), (1280, 800), (1600, 1000)]
 THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
-    "tech": ["board", "chat", "stats"],
-    "admin": ["control", "chat", "policy", "all", "team"],
+    "tech": ["board", "stats"],
+    "admin": ["control", "policy", "all", "team"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -200,24 +200,29 @@ def main():
             pg.goto(f"{base}/#/ticket/{qid}")
             pg.get_by_role("button", name="팀 대화에 공유").click()
             expect(pg.locator(".toast", has_text="팀 대화에 공유했습니다.")).to_be_visible()
-            until(pg, "() => location.hash === '#/chat'")
+            expect(pg.locator(".chat-pop")).to_be_visible()
             expect(pg.locator(".msg.mine .chat-ticket").last).to_contain_text(f"#{int(qid):04d}")
-            box = pg.get_by_label("메시지")
+            box = pg.locator(".composer textarea")
             box.fill(f"#{qid} 같은 증상 더 들어오면 저한테 알려 주세요")
             box.press("Enter")
             expect(pg.locator(".msg.mine .bubble").last).to_contain_text("같은 증상 더 들어오면")
             expect(box).to_have_value("")
+            pg.keyboard.press("Escape")
+            expect(pg.locator(".chat-pop")).to_have_count(0)
             become(pg, "tech")
-            expect(pg.locator(".tabs a[href='#/chat'] .count")).to_be_visible()
-            pg.goto(base + "/#/chat")
+            expect(pg.locator(".chat-fab .count")).to_be_visible()
+            pg.locator(".chat-fab").click()
+            expect(pg.locator(".chat-pop")).to_be_visible()
             expect(pg.locator(".msg:not(.mine) .bubble", has_text="같은 증상 더 들어오면")).to_be_visible()
             expect(pg.locator(f".bubble p a[href='#/ticket/{qid}']").last).to_be_visible()
-            expect(pg.locator(".tabs a[href='#/chat'] .count")).to_have_count(0)
-            box = pg.get_by_label("메시지")
+            box = pg.locator(".composer textarea")
             box.fill("네, 제가 볼게요")
             pg.get_by_role("button", name="보내기").click()
             expect(pg.locator(".msg.mine .bubble").last).to_contain_text("네, 제가 볼게요")
             pg.screenshot(path=str(out / "flow-chat.png"))
+            pg.get_by_role("button", name="대화창 닫기").click()
+            expect(pg.locator(".chat-fab .count")).to_have_count(0)
+            expect(pg.locator(".chat-fab")).to_be_visible()
         except Exception:
             pg.screenshot(path=str(out / "fail.png"), full_page=True)
             print("흐름 실패 화면:", out / "fail.png")

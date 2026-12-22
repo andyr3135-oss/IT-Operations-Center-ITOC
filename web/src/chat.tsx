@@ -1,5 +1,5 @@
 import { Fragment, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, MessagesSquare, Send } from "lucide-react";
+import { ArrowUp, MessagesSquare, Send, X } from "lucide-react";
 import { api, Person } from "./api";
 import { Avatar, Loading, Prio, tno, useApp } from "./ui";
 
@@ -29,7 +29,8 @@ function TicketChip({ t }: { t: ChatTicket }) {
   );
 }
 
-export function TeamChat() {
+/** The team room as a small window over the page, like a messenger popup. */
+export function TeamChat({ onClose }: { onClose: () => void }) {
   const app = useApp();
   const [items, setItems] = useState<ChatMsg[] | null>(null);
   const [more, setMore] = useState(false);
@@ -128,14 +129,22 @@ export function TeamChat() {
     }
   };
 
-  if (!items) return <Loading err={err} />;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
+  useEffect(() => { if (items) input.current?.focus(); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
 
   let prevDay = "";
   return (
-    <section className="chat">
+    <section className="chat-pop" role="dialog" aria-label="팀 대화">
       <header className="chat-head">
-        <h1><MessagesSquare size={22} aria-hidden="true" />팀 대화</h1>
+        <h2><MessagesSquare size={18} aria-hidden="true" />팀 대화</h2>
+        <button className="icon-btn" onClick={onClose} aria-label="대화창 닫기"><X size={18} aria-hidden="true" /></button>
       </header>
+      {!items ? <Loading err={err} /> : (<>
       <div className="chat-log" ref={box} role="log" aria-live="polite" aria-label="팀 대화"
         onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         {more && <button className="btn small ghost chat-more" onClick={older}><ArrowUp size={14} aria-hidden="true" />이전 대화</button>}
@@ -183,6 +192,7 @@ export function TeamChat() {
           }} />
         <button className="btn primary send" onClick={send} disabled={busy || !text.trim()} aria-label="보내기"><Send size={18} aria-hidden="true" /></button>
       </div>
+      </>)}
     </section>
   );
 }

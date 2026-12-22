@@ -12,6 +12,7 @@ export interface Ctx {
   bump: () => void;
   unread: number; // team chat messages not read yet (staff only)
   chatSeen: () => void;
+  openChat: () => void;
 }
 export const AppCtx = createContext<Ctx | null>(null);
 export const useApp = () => {

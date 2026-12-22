@@ -18,8 +18,7 @@ const MODES = {
 } as const;
 
 type Nav = { to: string; label: string; icon: typeof Plus; count?: number };
-function navFor(role: Person["role"], unread: number): Nav[] {
-  const chat: Nav = { to: "chat", label: "팀 대화", icon: MessagesSquare, count: unread };
+function navFor(role: Person["role"]): Nav[] {
   if (role === "employee")
     return [
       { to: "home", label: "내 요청", icon: Inbox },
@@ -29,13 +28,11 @@ function navFor(role: Person["role"], unread: number): Nav[] {
   if (role === "tech")
     return [
       { to: "board", label: "업무 보드", icon: ClipboardList },
-      chat,
       { to: "stats", label: "내 처리 현황", icon: BarChart3 },
       { to: "guides", label: "해결 가이드", icon: BookOpen },
     ];
   return [
     { to: "control", label: "운영 현황", icon: LayoutGrid },
-    chat,
     { to: "policy", label: "배정 정책", icon: SlidersHorizontal },
     { to: "all", label: "전체 요청", icon: ListChecks },
     { to: "team", label: "담당자 현황", icon: Users },
@@ -91,6 +88,9 @@ export default function App() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [staff, session?.me?.id]);
   const chatSeen = useCallback(() => setUnread(0), []);
+  const [chatOpen, setChatOpen] = useState(false);
+  const openChat = useCallback(() => setChatOpen(true), []);
+  const closeChat = useCallback(() => setChatOpen(false), []);
 
   if (error) return <Locked error={error} />;
   if (!session || !meta) return <div className="select-screen"><Loading /></div>;
@@ -106,11 +106,11 @@ export default function App() {
   if (!me || route[0] === "select") return <Select people={session.people} pick={pick} theme={theme} flip={flip} />;
 
   const mode = MODES[me.role];
-  const nav = navFor(me.role, unread);
+  const nav = navFor(me.role);
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
     home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], policy: ["admin"], all: ["admin"],
-    team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"], chat: ["tech", "admin"],
+    team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"],
   };
   const page = allowed[here]?.includes(me.role) ? here : mode.home;
 
@@ -126,13 +126,12 @@ export default function App() {
     case "policy": body = <Policy />; break;
     case "all": body = <AllTickets />; break;
     case "ticket": body = <TicketPage id={Number(route[1])} />; break;
-    case "chat": body = <TeamChat />; break;
   }
   const label = page === "ticket" ? "요청 상세" : nav.find((n) => n.to === page)?.label || "";
   const ModeIcon = mode.icon;
 
   return (
-    <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1), unread, chatSeen }}>
+    <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1), unread, chatSeen, openChat }}>
       <div className="shell" data-role={me.role}>
         <header className="deskbar">
           <a className="brand" href={`#/${mode.home}`} aria-label="ITOC 처음 화면">
@@ -161,7 +160,13 @@ export default function App() {
             </a>
           </div>
         </header>
-        <main className={`page${page === "chat" ? " chat-page" : ""}`} key={page + (route[1] || "")}>{body}</main>
+        <main className="page" key={page + (route[1] || "")}>{body}</main>
+        {me.role !== "employee" && (chatOpen ? <TeamChat onClose={closeChat} /> : (
+          <button className="chat-fab" onClick={openChat} aria-label={unread ? `팀 대화 · 읽지 않음 ${unread}` : "팀 대화"}>
+            <MessagesSquare size={24} aria-hidden="true" />
+            {unread > 0 && <span className="count">{unread > 99 ? "99+" : unread}</span>}
+          </button>
+        ))}
         <nav className="tabbar" aria-label="주 메뉴">
           {nav.map((n) => (
             <a key={n.to} href={`#/${n.to}`} aria-current={page === n.to ? "page" : undefined}>

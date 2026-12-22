@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, Bot, MessagesSquare, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, BookOpen, Upload } from "lucide-react";
 import { api, Json, Ticket } from "./api";
-import { go } from "./route";
 import {
   Avatar, clock, Decision, Empty, Fill, Gallery, Loading, Panel, PhotoPicker, Picked, Prio, Status, Timer, Track,
   uploadPhotos, useApp, useLoad, tno } from "./ui";
@@ -54,7 +53,7 @@ export function TicketPage({ id }: { id: number }) {
                 try {
                   await api.post("/api/chat", { ticket_id: q.id });
                   app.toast("팀 대화에 공유했습니다.");
-                  go("chat");
+                  app.openChat();
                 } catch (e) {
                   app.toast((e as Error).message, "bad");
                 }
