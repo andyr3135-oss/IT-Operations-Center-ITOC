@@ -1,0 +1,233 @@
+"""Core rules: triage, scoring, rewards, AI dispatch and admin control."""
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from itoc.core import assign, game, triage
+from itoc.core.desk import Denied, Desk, Invalid
+from itoc.core.seed import seed, simulate
+from itoc.core.store import Store
+
+
+class Clock:
+    def __init__(self):
+        self.t = datetime(2026, 12, 1, 3, 0, tzinfo=timezone.utc)
+
+    def __call__(self):
+        return self.t
+
+
+def fresh():
+    tmp = tempfile.mkdtemp(prefix="itoc-test-")
+    clock = Clock()
+    d = Desk(Store(Path(tmp) / "t.sqlite3"), clock)
+    seed(d)
+    return d, clock
+
+
+def who(d, login):
+    return d.store.one("select * from users where login=?", (login,))
+
+
+class Triage(unittest.TestCase):
+    def setUp(self):
+        self.m = triage.Model.trained()
+
+    def test_categories(self):
+        cases = {
+            "VPN 연결이 계속 실패합니다 재택": "network",
+            "포토샵 라이선스 활성화 오류": "software",
+            "팀 전체 Git push가 거부됩니다 LFS 용량 초과": "devenv",
+            "테스트폰 대여 요청 안드로이드": "devkit",
+            "피싱 메일 링크를 눌렀습니다": "security",
+            "비밀번호를 잊어서 로그인이 안 돼요": "account",
+            "모니터가 인식이 안 돼요": "hardware",
+        }
+        for text, cat in cases.items():
+            self.assertEqual(self.m.classify(text).category, cat, text)
+
+    def test_vague_text_has_low_confidence(self):
+        c = self.m.classify("뭔가 이상해요")
+        self.assertLess(c.confidence, 0.45)
+
+    def test_endings_are_not_evidence(self):
+        self.assertNotIn("니다", triage.tokens("됩니다 합니다 했습니다"))
+
+    def test_rank_rules(self):
+        self.assertEqual(triage.rank("마우스가 조금 느려요", "hardware", 1, 1)[0], "C")
+        self.assertEqual(triage.rank("빌드 실패", "devenv", 3, 1)[0], "B")
+        self.assertEqual(triage.rank("팀 전체 빌드 실패", "devenv", 3, 12)[0], "A")
+        self.assertEqual(triage.rank("라이브 서버 접속 불가", "network", 3, 30)[0], "S")
+        # '드라이브' must not count as '라이브'
+        self.assertEqual(triage.rank("공유 드라이브 권한 요청", "account", 1, 1)[0], "C")
+        self.assertIn(triage.rank("계정 도용이 의심됩니다", "account", 1, 1)[0], ("A", "S"))
+
+
+class Scoring(unittest.TestCase):
+    def tech(self, **k):
+        base = dict(id=1, name="가", skills={"network": 5}, xp=1000, on_shift=1, max_load=4, open=0,
+                    closed_by_cat={}, closed_total=0, today=0)
+        return {**base, **k}
+
+    def test_eligibility(self):
+        cands = assign.score([
+            self.tech(id=1, name="근무외", on_shift=0),
+            self.tech(id=2, name="만석", open=4),
+            self.tech(id=3, name="신입", xp=0),
+            self.tech(id=4, name="무관", skills={"hardware": 5}),
+            self.tech(id=5, name="적임"),
+        ], "network", "S")
+        self.assertEqual(cands[0].name, "적임")
+        self.assertEqual([c.eligible for c in cands], [True, False, False, False, False])
+
+    def test_weights_change_order(self):
+        techs = [self.tech(id=1, name="숙련", skills={"network": 5}, open=3),
+                 self.tech(id=2, name="한가", skills={"network": 2}, open=0)]
+        self.assertEqual(assign.score(techs, "network", "C")[0].name, "숙련")
+        w = {"skill": 0.05, "load": 0.9, "level": 0, "history": 0, "fairness": 0}
+        self.assertEqual(assign.score(techs, "network", "C", w)[0].name, "한가")
+
+
+class Game(unittest.TestCase):
+    def test_level_and_xp(self):
+        self.assertEqual(game.level(0), 1)
+        self.assertEqual(game.level(50), 2)
+        total, why = game.quest_xp("A", True, 5)
+        self.assertEqual(total, 200 + 50 + 40)
+        self.assertEqual(len(why), 3)
+        self.assertEqual(game.quest_xp("C", False, 3)[0], 50)
+
+
+class Dispatch(unittest.TestCase):
+    def setUp(self):
+        self.d, self.clock = fresh()
+        self.emp, self.gm = who(self.d, "minjun"), who(self.d, "gm")
+
+    def test_auto_assigns_best_tech_with_reasons(self):
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택에서 VPN 인증 단계에서 실패합니다", 3, 1)
+        t = self.d.ticket(tid)
+        self.assertEqual(t["ai"]["decision"], "auto")
+        self.assertEqual(t["assignee_id"], who(self.d, "taeho")["id"])
+        self.assertEqual(t["assigned_by"], "ai")
+        self.assertTrue(t["ai"]["candidates"][0]["reasons"])
+
+    def test_low_confidence_goes_to_review(self):
+        tid = self.d.create(self.emp, "뭔가 이상해요", "그냥 좀 이상합니다", 1, 1)
+        t = self.d.ticket(tid)
+        self.assertEqual((t["status"], t["ai"]["decision"]), ("new", "review"))
+        self.d.approve(self.gm, tid)
+        self.assertEqual(self.d.ticket(tid)["assigned_by"], "admin_approved")
+
+    def test_kill_switch_and_policies(self):
+        self.d.update_settings(self.gm, {"ai_enabled": False})
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)
+        self.assertEqual(self.d.ticket(tid)["ai"]["decision"], "paused")
+        self.assertIsNone(self.d.ticket(tid)["assignee_id"])
+        self.d.update_settings(self.gm, {"ai_enabled": True, "policies": {"network": "manual"}})
+        tid = self.d.create(self.emp, "와이파이가 끊겨요", "사내 무선이 자주 끊깁니다", 2, 1)
+        self.assertEqual(self.d.ticket(tid)["ai"]["decision"], "manual")
+        self.d.update_settings(self.gm, {"policies": {"network": "review"}})
+        self.assertEqual(self.d.redispatch(self.gm, tid), "review")
+        rank = self.d.ticket(tid)["rank"]
+        self.d.update_settings(self.gm, {"policies": {"network": "auto"}, "review_ranks": [rank]})
+        self.assertEqual(self.d.redispatch(self.gm, tid), "review")
+
+    def test_override_needs_reason_and_is_recorded(self):
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)
+        junseo = who(self.d, "junseo")["id"]
+        with self.assertRaises(Invalid):
+            self.d.override(self.gm, tid, junseo, "")
+        self.d.override(self.gm, tid, junseo, "지난주 같은 건 처리")
+        t = self.d.ticket(tid)
+        self.assertEqual((t["assignee_id"], t["assigned_by"]), (junseo, "admin"))
+        self.assertEqual(self.d.overview(self.gm)["accuracy"]["overrides"], 1)
+
+    def test_correction_teaches_model(self):
+        before = self.d.model_info().get("correction", 0)
+        tid = self.d.create(self.emp, "뭔가 이상해요", "그냥 좀 이상합니다", 1, 1)
+        self.d.reclassify(self.gm, tid, "software", "C", "프로그램 문제였음")
+        self.assertEqual(self.d.model_info()["correction"], before + 1)
+        self.assertEqual(self.d.ticket(tid)["category"], "software")
+
+    def test_roles(self):
+        tech = who(self.d, "yuna")
+        with self.assertRaises(Denied):
+            self.d.update_settings(tech, {"ai_enabled": False})
+        with self.assertRaises(Denied):
+            self.d.create(tech, "제목입니다", "내용", 1, 1)
+        with self.assertRaises(Denied):
+            self.d.overview(self.emp)
+        with self.assertRaises(Denied):
+            self.d.update_tech(tech, who(self.d, "taeho")["id"], {"on_shift": False})
+        with self.assertRaises(Denied):
+            self.d.list(self.emp, "board")
+        with self.assertRaises(Denied):
+            simulate(self.d, tech, 1)
+
+    def test_employee_sees_only_own(self):
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)
+        other = who(self.d, "seoyeon")
+        with self.assertRaises(Invalid):
+            self.d.act(other, tid, "comment", {"text": "안녕"})
+        view = self.d.view(self.d.ticket(tid), self.emp, detail=True)
+        self.assertNotIn("candidates", view["ai"])
+
+    def test_off_shift_hands_off(self):
+        taeho = who(self.d, "taeho")
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)
+        self.assertEqual(self.d.ticket(tid)["assignee_id"], taeho["id"])
+        self.d.update_tech(taeho, taeho["id"], {"on_shift": False})
+        t = self.d.ticket(tid)
+        self.assertNotEqual(t["assignee_id"], taeho["id"])
+
+
+class QuestFlow(unittest.TestCase):
+    def setUp(self):
+        self.d, self.clock = fresh()
+        self.emp = who(self.d, "minjun")
+
+    def test_full_flow_rewards(self):
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
+        tech = self.d.user(self.d.ticket(tid)["assignee_id"])
+        xp0 = tech["xp"]
+        with self.assertRaises(Invalid):
+            self.d.act(self.emp, tid, "start")
+        self.d.act(tech, tid, "start")
+        self.d.act(tech, tid, "hold", {"note": "오류 화면을 보내 주세요"})
+        self.d.act(self.emp, tid, "comment", {"text": "보냈습니다"})
+        self.assertEqual(self.d.ticket(tid)["status"], "in_progress")
+        self.d.act(tech, tid, "resolve", {"solution": "인증서를 다시 발급했습니다.\nVPN 재접속", "guide": True})
+        self.d.act(self.emp, tid, "reopen", {"note": "아직 안 돼요"})
+        self.d.act(tech, tid, "resolve", {"solution": "OTP 시간을 맞췄습니다."})
+        self.clock.t += timedelta(minutes=30)
+        self.d.act(self.emp, tid, "confirm", {"rating": 5})
+        t = self.d.ticket(tid)
+        self.assertEqual((t["status"], t["reopen_count"], t["xp_awarded"]), ("closed", 1, 100 + 25 + 20))
+        self.assertEqual(self.d.user(tech["id"])["xp"], xp0 + 145 + game.GUIDE_XP)
+        codes = {b["code"] for b in self.d.store.q("select code from badges where user_id=?", (tech["id"],))}
+        self.assertIn("guide_writer", codes)
+
+    def test_sla_flags_once(self):
+        tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)  # B: 8h
+        self.clock.t += timedelta(hours=7)
+        self.d.tick(); self.d.tick()
+        self.clock.t += timedelta(hours=2)
+        self.d.tick()
+        kinds = [e["kind"] for e in self.d.events(tid)]
+        self.assertEqual((kinds.count("sla_warning"), kinds.count("sla_breach")), (1, 1))
+
+    def test_self_fix_once_a_day(self):
+        g = self.d.guides()[0]
+        self.d.self_fixed(self.emp, g["id"])
+        with self.assertRaises(Invalid):
+            self.d.self_fixed(self.emp, g["id"])
+
+    def test_input_checks(self):
+        for args in (("x", "", 1, 1), ("제목", "a" * 5000, 1, 1), ("제목", "", 9, 1), ("제목", "", 1, 0), ("제\x00목", "", 1, 1)):
+            with self.assertRaises(Invalid):
+                self.d.create(self.emp, *args)
+
+
+if __name__ == "__main__":
+    unittest.main()

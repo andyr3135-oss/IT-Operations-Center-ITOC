@@ -1,0 +1,66 @@
+"""API boundary: launch token, session, CSRF header, roles, headers."""
+import tempfile
+import unittest
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+from fastapi.testclient import TestClient  # noqa: E402
+
+from itoc.api.app import create_app  # noqa: E402
+
+H = {"X-ITOC": "1"}
+
+
+class Api(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(tempfile.mkdtemp(prefix="itoc-test-"), token="launch", ticker=False)
+        self.c = TestClient(self.app)
+
+    def enter(self):
+        r = self.c.get("/enter/launch", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("httponly", r.headers["set-cookie"].lower())
+        self.assertIn("samesite=strict", r.headers["set-cookie"].lower())
+
+    def as_(self, login):
+        uid = next(u["id"] for u in self.app.state.desk.users() if u["login"] == login)
+        self.assertEqual(self.c.post("/api/session/persona", json={"user_id": uid}, headers=H).status_code, 200)
+
+    def test_locked_without_token(self):
+        self.assertEqual(self.c.get("/api/session").status_code, 401)
+        self.assertEqual(self.c.get("/enter/wrong").status_code, 401)
+
+    def test_csrf_header_and_origin(self):
+        self.enter()
+        self.assertEqual(self.c.post("/api/session/persona", json={"user_id": 1}).status_code, 403)
+        r = self.c.post("/api/session/persona", json={"user_id": 1}, headers={**H, "Origin": "http://evil.example"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_roles_enforced_on_server(self):
+        self.enter()
+        self.as_("minjun")
+        self.assertEqual(self.c.get("/api/admin/overview").status_code, 403)
+        self.assertEqual(self.c.patch("/api/admin/settings", json={"ai_enabled": False}, headers=H).status_code, 403)
+        self.assertEqual(self.c.get("/api/tickets?scope=board").status_code, 403)
+        r = self.c.post("/api/tickets", json={"title": "VPN 안 됨", "body": "재택 VPN 실패", "urgency": 3}, headers=H)
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("candidates", r.json()["ai"])
+        self.as_("gm")
+        o = self.c.get("/api/admin/overview").json()
+        self.assertIn("feed", o)
+        self.assertEqual(self.c.patch("/api/admin/settings", json={"threshold": 2}, headers=H).status_code, 400)
+
+    def test_security_headers(self):
+        self.enter()
+        r = self.c.get("/api/meta")
+        self.assertIn("default-src 'self'", r.headers["content-security-policy"])
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertEqual(r.headers["x-frame-options"], "DENY")
+
+    def test_no_path_escape(self):
+        r = self.c.get("/..%2F..%2Fitoc%2Fapi%2Fapp.py")
+        self.assertNotIn(b"create_app", r.content)
+
+
+if __name__ == "__main__":
+    unittest.main()

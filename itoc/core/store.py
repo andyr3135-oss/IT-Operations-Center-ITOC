@@ -1,0 +1,107 @@
+"""SQLite store for people, quests, their timelines, guides and settings.
+
+Passwords and secrets are not stored: this local build signs people in
+through a one-time launch token and a persona chosen on screen.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+from pathlib import Path
+
+SCHEMA = """
+create table if not exists users(
+  id integer primary key, login text unique not null, name text not null,
+  role text not null check(role in ('employee','tech','admin')),
+  dept text default '', title text default '', color text default '#4fd1c5',
+  skills text default '{}', max_load integer default 4, on_shift integer default 1,
+  xp integer default 0, created text not null);
+create table if not exists tickets(
+  id integer primary key, title text not null, body text not null,
+  category text not null, rank text not null, status text not null,
+  urgency integer default 1, affected integer default 1,
+  requester_id integer not null references users(id), assignee_id integer references users(id),
+  assigned_by text default 'none', ai text default '{}',
+  created text not null, updated text not null, due text, started text, resolved text, closed text,
+  solution text default '', rating integer, xp_awarded integer default 0, reopen_count integer default 0,
+  flags text default '[]');
+create table if not exists events(
+  id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
+  at text not null, actor_id integer, kind text not null, text text default '', data text default '{}');
+create table if not exists training(
+  id integer primary key, text text not null, category text not null, weight integer default 1,
+  source text not null, ticket_id integer, at text not null);
+create table if not exists guides(
+  id integer primary key, category text not null, title text not null, steps text not null,
+  author_id integer, uses integer default 0, created text not null, ticket_id integer);
+create table if not exists badges(
+  user_id integer not null, code text not null, at text not null, primary key(user_id, code));
+create table if not exists xp_log(
+  id integer primary key, user_id integer not null, ticket_id integer, amount integer not null,
+  reason text not null, at text not null);
+create table if not exists settings(key text primary key, value text not null);
+create index if not exists tickets_status on tickets(status);
+create index if not exists events_ticket on events(ticket_id);
+"""
+
+JSON_COLS = {"skills", "ai", "flags", "data", "steps", "value"}
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.path.parent, 0o700)
+        self.lock = threading.RLock()
+        self.con = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("pragma foreign_keys=on")
+        self.con.execute("pragma journal_mode=wal")
+        with self.con:
+            self.con.executescript(SCHEMA)
+        os.chmod(self.path, 0o600)
+
+    @staticmethod
+    def _row(r):
+        if r is None:
+            return None
+        d = dict(r)
+        for k in JSON_COLS & d.keys():
+            if isinstance(d[k], str):
+                d[k] = json.loads(d[k] or "null")
+        return d
+
+    def q(self, sql, args=()):
+        with self.lock:
+            return [self._row(r) for r in self.con.execute(sql, args).fetchall()]
+
+    def one(self, sql, args=()):
+        rows = self.q(sql, args)
+        return rows[0] if rows else None
+
+    def x(self, sql, args=()):
+        with self.lock, self.con:
+            return self.con.execute(sql, args).lastrowid
+
+    def insert(self, table, **f):
+        f = {k: json.dumps(v, ensure_ascii=False) if k in JSON_COLS and not isinstance(v, str) else v for k, v in f.items()}
+        cols = ",".join(f)
+        return self.x(f"insert into {table}({cols}) values({','.join('?' * len(f))})", tuple(f.values()))
+
+    def update(self, table, key, **f):
+        if not f:
+            return
+        f = {k: json.dumps(v, ensure_ascii=False) if k in JSON_COLS and not isinstance(v, str) else v for k, v in f.items()}
+        cols = ",".join(f"{k}=?" for k in f)
+        self.x(f"update {table} set {cols} where id=?", (*f.values(), key))
+
+    # settings
+    def setting(self, key, default=None):
+        r = self.one("select value from settings where key=?", (key,))
+        return r["value"] if r else default
+
+    def put_setting(self, key, value):
+        self.x("insert into settings(key,value) values(?,?) on conflict(key) do update set value=excluded.value",
+               (key, json.dumps(value, ensure_ascii=False)))
