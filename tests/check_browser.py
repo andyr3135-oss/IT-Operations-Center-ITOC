@@ -27,8 +27,8 @@ SIZES = [(390, 844), (768, 1024), (1280, 800), (1600, 1000)]
 THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
-    "tech": ["board", "stats"],
-    "admin": ["control", "policy", "all", "team"],
+    "tech": ["board", "chat", "stats"],
+    "admin": ["control", "chat", "policy", "all", "team"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -127,7 +127,7 @@ def main():
             pg.get_by_label("제목").fill("VPN 인증 단계에서 계속 실패해요")
             pg.get_by_label("자세한 내용").fill("재택 중인데 OTP 입력 후 VPN 접속이 실패합니다.")
             pg.get_by_text("업무 중단").click()
-            expect(pg.locator(".hint")).to_be_visible()  # related guide shows up while typing
+            expect(pg.locator(".panel", has_text="자동 분류 미리보기").get_by_text("네트워크·VPN")).to_be_visible()
             # the camera button is a file input with capture=environment
             cam = pg.locator("input[capture]")
             assert cam.get_attribute("capture") == "environment" and cam.get_attribute("accept") == "image/*"
@@ -195,6 +195,29 @@ def main():
             first.click()
             expect(pg.get_by_text("자동 분류·배정 근거")).to_be_visible()
             pg.screenshot(path=str(out / "flow-admin-quest.png"), full_page=True)
+
+            # team chat: share a request, talk, unread badge, #number links
+            pg.goto(f"{base}/#/ticket/{qid}")
+            pg.get_by_role("button", name="팀 대화에 공유").click()
+            expect(pg.locator(".toast", has_text="팀 대화에 공유했습니다.")).to_be_visible()
+            until(pg, "() => location.hash === '#/chat'")
+            expect(pg.locator(".msg.mine .chat-ticket").last).to_contain_text(f"#{int(qid):04d}")
+            box = pg.get_by_label("메시지")
+            box.fill(f"#{qid} 같은 증상 더 들어오면 저한테 알려 주세요")
+            box.press("Enter")
+            expect(pg.locator(".msg.mine .bubble").last).to_contain_text("같은 증상 더 들어오면")
+            expect(box).to_have_value("")
+            become(pg, "tech")
+            expect(pg.locator(".tabs a[href='#/chat'] .count")).to_be_visible()
+            pg.goto(base + "/#/chat")
+            expect(pg.locator(".msg:not(.mine) .bubble", has_text="같은 증상 더 들어오면")).to_be_visible()
+            expect(pg.locator(f".bubble p a[href='#/ticket/{qid}']").last).to_be_visible()
+            expect(pg.locator(".tabs a[href='#/chat'] .count")).to_have_count(0)
+            box = pg.get_by_label("메시지")
+            box.fill("네, 제가 볼게요")
+            pg.get_by_role("button", name="보내기").click()
+            expect(pg.locator(".msg.mine .bubble").last).to_contain_text("네, 제가 볼게요")
+            pg.screenshot(path=str(out / "flow-chat.png"))
         except Exception:
             pg.screenshot(path=str(out / "fail.png"), full_page=True)
             print("흐름 실패 화면:", out / "fail.png")

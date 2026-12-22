@@ -36,6 +36,23 @@ class Api(unittest.TestCase):
         r = self.c.post("/api/session/persona", json={"user_id": 1}, headers={**H, "Origin": "http://evil.example"})
         self.assertEqual(r.status_code, 403)
 
+    def test_chat_for_staff_only(self):
+        self.enter()
+        self.as_("minjun")
+        self.assertEqual(self.c.get("/api/chat").status_code, 403)
+        self.assertEqual(self.c.get("/api/chat/unread").json()["n"], 0)
+        self.as_("taeho")
+        self.assertEqual(self.c.post("/api/chat", json={"body": "점검 들어갑니다"}).status_code, 403)   # no CSRF header
+        r = self.c.post("/api/chat", json={"body": "<b>점검</b> 들어갑니다"}, headers=H)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["body"], "<b>점검</b> 들어갑니다")   # stored as text, rendered as text
+        self.assertEqual(self.c.post("/api/chat", json={"body": ""}, headers=H).status_code, 400)
+        self.as_("gm")
+        self.assertGreaterEqual(self.c.get("/api/chat/unread").json()["n"], 1)
+        mid = self.c.get("/api/chat").json()["items"][-1]["id"]
+        self.assertEqual(self.c.post("/api/chat/read", json={"last_id": mid}, headers=H).status_code, 200)
+        self.assertEqual(self.c.get("/api/chat/unread").json()["n"], 0)
+
     def test_roles_enforced_on_server(self):
         self.enter()
         self.as_("minjun")

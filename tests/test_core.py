@@ -282,3 +282,65 @@ class Photos(unittest.TestCase):
             self.d.attach(self.emp, self.tid, "a.jpg", JPEG)
         with self.assertRaises(Invalid):
             self.d.attach(self.emp, self.tid, "a.jpg", JPEG)
+
+
+class Chat(unittest.TestCase):
+    def setUp(self):
+        self.d, self.clock = fresh()
+        self.emp, self.tech, self.gm = who(self.d, "minjun"), who(self.d, "taeho"), who(self.d, "gm")
+        self.d.store.x("delete from messages")   # start from an empty room, not the demo talk
+        self.d.store.x("delete from chat_reads")
+
+    def test_staff_only(self):
+        with self.assertRaises(Denied):
+            self.d.chat(self.emp)
+        with self.assertRaises(Denied):
+            self.d.chat_send(self.emp, "안녕하세요")
+        self.assertEqual(self.d.chat_unread(self.emp), 0)
+
+    def test_send_read_and_unread(self):
+        m = self.d.chat_send(self.tech, "  VPN 장비 재부팅합니다  ")
+        self.assertEqual(m["body"], "VPN 장비 재부팅합니다")
+        self.assertEqual(m["user"]["name"], self.tech["name"])
+        self.assertEqual(self.d.chat_unread(self.tech), 0)       # own message is read
+        self.assertEqual(self.d.chat_unread(self.gm), 1)
+        items = self.d.chat(self.gm)["items"]
+        self.assertEqual([x["id"] for x in items], [m["id"]])
+        self.assertEqual(self.d.chat(self.gm, after=m["id"])["items"], [])
+        self.d.chat_mark(self.gm, m["id"])
+        self.assertEqual(self.d.chat_unread(self.gm), 0)
+        self.d.chat_mark(self.gm, 0)                               # never moves back
+        self.assertEqual(self.d.chat_unread(self.gm), 0)
+        self.d.chat_mark(self.gm, 10 ** 9)                         # clamped to the newest
+        self.assertEqual(self.d.chat_last_read(self.gm), m["id"])
+
+    def test_ticket_share_and_checks(self):
+        tid = self.d.create(self.emp, "모니터가 안 켜져요", "전원 불빛만 깜빡입니다", 1, 1)
+        m = self.d.chat_send(self.gm, "", tid)
+        self.assertEqual(m["ticket"]["id"], tid)
+        self.assertIn("status_label", m["ticket"])
+        for body, t in (("", None), ("   ", None), ("x" * 2001, None), ("확인", 999999), ("확인", "abc")):
+            with self.assertRaises(Invalid):
+                self.d.chat_send(self.gm, body, t)
+
+    def test_p1_and_breach_post_to_room(self):
+        tid = self.d.create(self.emp, "전사 VPN 장애로 전원 접속 불가", "모든 사람이 업무를 못 합니다", 3, 200)
+        self.assertEqual(self.d.ticket(tid)["rank"], "S")
+        sys = [x for x in self.d.chat(self.gm)["items"] if x["user"] is None]
+        self.assertEqual(len(sys), 1)
+        self.assertEqual(sys[0]["ticket"]["id"], tid)
+        self.clock.t += timedelta(hours=30)
+        self.d.tick()
+        self.d.tick()
+        sys = [x for x in self.d.chat(self.gm)["items"] if x["user"] is None]
+        self.assertTrue(any("목표 시간" in x["body"] for x in sys))
+        self.assertEqual(sum("목표 시간" in x["body"] for x in sys), len({x["ticket"]["id"] for x in sys if "목표 시간" in x["body"]}))
+
+    def test_paging(self):
+        ids = [self.d.chat_send(self.tech, f"메시지 {i}")["id"] for i in range(Desk.CHAT_PAGE + 5)]
+        page = self.d.chat(self.gm)
+        self.assertEqual(len(page["items"]), Desk.CHAT_PAGE)
+        self.assertTrue(page["more"])
+        older = self.d.chat(self.gm, before=page["items"][0]["id"])
+        self.assertEqual([x["id"] for x in older["items"]], ids[:5])
+        self.assertFalse(older["more"])

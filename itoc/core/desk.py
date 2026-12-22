@@ -339,6 +339,8 @@ class Desk:
             ai={"classification": p["classification"], "rank_reasons": p["rank_reasons"]})
         self.event(tid, user["id"], "created", "요청을 접수했습니다.")
         self.dispatch(tid)
+        if p["rank"] == "S":
+            self.chat_system("P1 긴급 요청이 접수되었습니다.", tid)
         return tid
 
     # -- AI dispatch --------------------------------------------------------
@@ -614,6 +616,76 @@ class Desk:
         since = self.month_start()
         return {"since": since, "items": [{**self.public(u), **self.performance(u["id"], since)} for u in self.users("tech")]}
 
+    # -- team chat ----------------------------------------------------------
+    # One room shared by IT staff and admins to coordinate. Employees have no
+    # access. Bodies are plain text (the client never renders HTML).
+    CHAT_MAX = 2000
+    CHAT_PAGE = 60
+
+    def _chat_view(self, m, people):
+        u = people.get(m["user_id"]) if m["user_id"] else None
+        v = {"id": m["id"], "at": m["at"], "body": m["body"], "user": self.public(u) if u else None, "ticket": None}
+        if m["ticket_id"]:
+            t = self.ticket(m["ticket_id"])
+            if t:
+                v["ticket"] = {"id": t["id"], "title": t["title"], "rank": t["rank"], "rank_code": CODES[t["rank"]],
+                               "status": t["status"], "status_label": STATUSES[t["status"]],
+                               "assignee": (people.get(t["assignee_id"]) or {}).get("name")}
+        return v
+
+    def chat(self, user, after=0, before=None):
+        """Messages newer than `after`, or one page older than `before`."""
+        self.require(user, "tech", "admin")
+        if before:
+            rows = self.store.q("select * from messages where id<? order by id desc limit ?", (int(before), self.CHAT_PAGE))[::-1]
+        elif after:
+            rows = self.store.q("select * from messages where id>? order by id limit 500", (int(after),))
+        else:
+            rows = self.store.q("select * from messages order by id desc limit ?", (self.CHAT_PAGE,))[::-1]
+        people = self.people()
+        first = self.store.one("select min(id) n from messages")["n"]
+        return {"items": [self._chat_view(m, people) for m in rows],
+                "more": bool(rows and first is not None and rows[0]["id"] > first),
+                "read": self.chat_last_read(user)}
+
+    def chat_send(self, user, body, ticket_id=None):
+        self.require(user, "tech", "admin")
+        body = (body or "").strip()
+        if len(body) > self.CHAT_MAX:
+            raise Invalid(f"메시지는 {self.CHAT_MAX}자까지입니다.")
+        if ticket_id is not None:
+            try:
+                ticket_id = int(ticket_id)
+            except (TypeError, ValueError):
+                raise Invalid("요청 번호가 올바르지 않습니다.") from None
+            if not self.ticket(ticket_id):
+                raise Invalid("요청을 찾을 수 없습니다.")
+        if not body and not ticket_id:
+            raise Invalid("메시지를 입력하세요.")
+        mid = self.store.insert("messages", user_id=user["id"], body=body, ticket_id=ticket_id, at=iso(self.now()))
+        self.chat_mark(user, mid)
+        return self._chat_view(self.store.one("select * from messages where id=?", (mid,)), self.people())
+
+    def chat_system(self, text, ticket_id=None):
+        self.store.insert("messages", user_id=None, body=text, ticket_id=ticket_id, at=iso(self.now()))
+
+    def chat_last_read(self, user):
+        r = self.store.one("select last_id from chat_reads where user_id=?", (user["id"],))
+        return r["last_id"] if r else 0
+
+    def chat_mark(self, user, last_id):
+        self.require(user, "tech", "admin")
+        top = self.store.one("select max(id) n from messages")["n"] or 0
+        last_id = max(0, min(int(last_id), top))
+        self.store.x("insert into chat_reads(user_id, last_id) values(?, ?) "
+                     "on conflict(user_id) do update set last_id=max(last_id, excluded.last_id)", (user["id"], last_id))
+
+    def chat_unread(self, user):
+        if user["role"] not in ("tech", "admin"):
+            return 0
+        return self.store.one("select count(*) n from messages where id>? and (user_id is null or user_id!=?)",
+                              (self.chat_last_read(user), user["id"]))["n"]
+
     # -- SLA watch ----------------------------------------------------------
     def tick(self):
         """Warn at 75 % of the promised time, flag a breach, once each."""
@@ -628,6 +700,7 @@ class Desk:
             if s["breached"] and "breach" not in flags:
                 new.add("breach")
                 self.event(t["id"], None, "sla_breach", "목표 시간을 넘겼습니다. 관리자에게 알립니다.")
+                self.chat_system("목표 시간을 넘긴 요청입니다.", t["id"])
             if new:
                 self.store.update("tickets", t["id"], flags=sorted(flags | new))
 

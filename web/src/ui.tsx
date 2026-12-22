@@ -10,6 +10,8 @@ export interface Ctx {
   refreshMe: () => Promise<void>;
   tick: number; // bumps when data changed somewhere, so views reload
   bump: () => void;
+  unread: number; // team chat messages not read yet (staff only)
+  chatSeen: () => void;
 }
 export const AppCtx = createContext<Ctx | null>(null);
 export const useApp = () => {

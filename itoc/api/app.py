@@ -215,6 +215,30 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         return desk.update_tech(me(request), uid, await request.json())
 
     # -- admin --------------------------------------------------------------
+    # -- team chat ----------------------------------------------------------
+    @app.get("/api/chat")
+    def chat(request: Request, after: int = 0, before: int | None = None):
+        return desk.chat(me(request), after, before)
+
+    @app.post("/api/chat")
+    async def chat_send(request: Request):
+        b = await request.json()
+        return desk.chat_send(me(request), b.get("body"), b.get("ticket_id"))
+
+    @app.post("/api/chat/read")
+    async def chat_read(request: Request):
+        b = await request.json()
+        try:
+            last = int(b.get("last_id", 0))
+        except (TypeError, ValueError):
+            raise Invalid("번호가 올바르지 않습니다.") from None
+        desk.chat_mark(me(request), last)
+        return {"ok": True}
+
+    @app.get("/api/chat/unread")
+    def chat_unread(request: Request):
+        return {"n": desk.chat_unread(me(request))}
+
     @app.get("/api/admin/overview")
     def overview(request: Request):
         return desk.overview(me(request))

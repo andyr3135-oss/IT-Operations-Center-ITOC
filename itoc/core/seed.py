@@ -79,6 +79,13 @@ class ShiftClock:
         return datetime.now(timezone.utc) - self.offset
 
 
+CHAT = [
+    (3, "gm", "출시 점검 접속 장애 건은 태호 님이 맡고, 필요하면 유나 님이 서버 쪽 같이 봐 주세요.", True),
+    (2, "taeho", "네, 지금 VPN 게이트웨이 로그 확인 중입니다. 10분 안에 공유할게요.", False),
+    (1, "yuna", "빌드 서버는 정상입니다. 필요하면 바로 붙을게요.", False),
+]
+
+
 def seed(desk: Desk) -> None:
     store = desk.store
     if store.one("select id from users limit 1"):
@@ -117,6 +124,11 @@ def seed(desk: Desk) -> None:
         for ago, who, title, body, urg, aff in OPEN_NOW:
             clock.offset = timedelta(minutes=ago)
             desk.create(desk.user(ids[who]), title, body, urg, aff)
+        # A little team talk so the room is not empty in the demo.
+        p1 = store.one("select id from tickets where rank='S' order by id desc limit 1")
+        for ago, who, body, share in CHAT:
+            clock.offset = timedelta(minutes=ago)
+            desk.chat_send(desk.user(ids[who]), body, p1["id"] if share and p1 else None)
     finally:
         desk.clock = real_clock
     desk.tick()

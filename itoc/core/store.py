@@ -44,6 +44,9 @@ create table if not exists audit(
   id integer primary key, user_id integer, ticket_id integer, action text not null,
   detail text default '', at text not null);
 create table if not exists settings(key text primary key, value text not null);
+create table if not exists messages(id integer primary key autoincrement, user_id integer references users(id), body text not null default '',
+  ticket_id integer references tickets(id), at text not null);
+create table if not exists chat_reads(user_id integer primary key references users(id), last_id integer not null default 0);
 create index if not exists tickets_status on tickets(status);
 create index if not exists tickets_assignee on tickets(assignee_id, status);
 create index if not exists tickets_requester on tickets(requester_id);
