@@ -5,9 +5,9 @@ import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, Ticke
 
 export function Control() {
   const app = useApp();
-  const [o, reload, err] = useLoad<Json>(() => api.get("/api/admin/overview"), [app.tick]);
+  const [o, reload, err] = useLoad<Json>("overview", () => api.get("/api/admin/overview"), [app.tick]);
   useEffect(() => {
-    const t = setInterval(reload, 20000);
+    const t = setInterval(() => document.hidden || reload(), 20000);
     return () => clearInterval(t);
   }, [reload]);
   if (!o) return <Loading err={err} />;
@@ -120,7 +120,7 @@ function ReviewItem({ q, run }: { q: Json; run: (p: Promise<Json>, m: string) =>
   const sug = (ai.candidates || []).find((c: Json) => c.user_id === ai.suggested);
   return (
     <div className="review">
-      <a className="quest" href={`#/ticket/${q.id}`}>
+      <a className={`quest p-${q.rank}`} href={`#/ticket/${q.id}`}>
         <Prio r={q.rank} />
         <div className="grow">
           <div className="t">{q.title}</div>
@@ -172,7 +172,7 @@ function Roster({ roster, run }: { roster: Json[]; run: (p: Promise<Json>, m: st
 
 export function Policy() {
   const app = useApp();
-  const [o, , err] = useLoad<Json>(() => api.get("/api/admin/overview"), [app.tick]);
+  const [o, , err] = useLoad<Json>("overview", () => api.get("/api/admin/overview"), [app.tick]);
   const [s, setS] = useState<Json>(null);
   useEffect(() => { if (o) setS(structuredClone(o.settings)); }, [o]);
   if (!o || !s) return <Loading err={err} />;
@@ -267,7 +267,7 @@ export function Policy() {
 export function AllTickets() {
   const app = useApp();
   const [status, setStatus] = useState("");
-  const [d, , err] = useLoad<{ items: Ticket[] }>(() => api.get(`/api/tickets?scope=all${status ? "&status=" + status : ""}`), [status, app.tick]);
+  const [d, , err] = useLoad<{ items: Ticket[] }>(`all:${status}`, () => api.get(`/api/tickets?scope=all${status ? "&status=" + status : ""}`), [status, app.tick]);
   return (
     <>
       <div className="row between">

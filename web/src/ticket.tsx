@@ -18,7 +18,7 @@ type After = (p: Promise<Json>, msg: string) => Promise<void>;
 
 export function TicketPage({ id }: { id: number }) {
   const app = useApp();
-  const [q, reload, err] = useLoad<Ticket>(() => api.get(`/api/tickets/${id}`), [id, app.tick]);
+  const [q, reload, err] = useLoad<Ticket>(`ticket:${id}`, () => api.get(`/api/tickets/${id}`), [id, app.tick]);
   if (!q) return <Loading err={err} />;
   const role = app.me.role;
   const done = q.status === "resolved" || q.status === "closed";

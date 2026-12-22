@@ -6,7 +6,7 @@ import { Empty, Fill, Loading, Panel, PhotoPicker, Picked, Prio, TicketCard, upl
 
 export function EmployeeHome() {
   const app = useApp();
-  const [data, , err] = useLoad<{ items: Ticket[] }>(() => api.get("/api/tickets?scope=mine"), [app.tick]);
+  const [data, , err] = useLoad<{ items: Ticket[] }>("emp-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
   const me = app.me;
   const items = data?.items || [];
   const waiting = items.filter((q) => q.status === "resolved");
@@ -216,8 +216,13 @@ export function Guides() {
   const app = useApp();
   const [cat, setCat] = useState("");
   const [q, setQ] = useState("");
-  const [data, , err] = useLoad<{ items: Json[] }>(
-    () => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q })}`), [cat, q]);
+  const [qq, setQQ] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setQQ(q.trim()), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const [data, , err] = useLoad<{ items: Json[] }>(`guides:${cat}:${qq}`,
+    () => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q: qq })}`), [cat, qq]);
   return (
     <>
       <div className="stack tight">

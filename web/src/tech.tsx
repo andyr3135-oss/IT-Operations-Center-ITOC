@@ -9,8 +9,8 @@ const byUrgency = (a: Ticket, b: Ticket) => ORDER[a.rank] - ORDER[b.rank] || (a.
 export function Board() {
   const app = useApp();
   const me = app.me;
-  const [mine, , e1] = useLoad<{ items: Ticket[] }>(() => api.get("/api/tickets?scope=mine"), [app.tick]);
-  const [board, , e2] = useLoad<{ items: Ticket[] }>(() => api.get("/api/tickets?scope=board"), [app.tick]);
+  const [mine, , e1] = useLoad<{ items: Ticket[] }>("tech-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
+  const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", () => api.get("/api/tickets?scope=board"), [app.tick]);
   const [filter, setFilter] = useState("all");
   if (!mine || !board) return <Loading err={e1 || e2} />;
   const active = mine.items.filter((q) => ["assigned", "in_progress", "on_hold"].includes(q.status)).sort(byUrgency);
@@ -73,7 +73,7 @@ export function Board() {
 
 export function MyStats() {
   const app = useApp();
-  const [d, , err] = useLoad<Json>(() => api.get("/api/me/stats"), [app.tick]);
+  const [d, , err] = useLoad<Json>("my-stats", () => api.get("/api/me/stats"), [app.tick]);
   if (!d) return <Loading err={err} />;
   const m = d.month;
   return (
@@ -108,7 +108,7 @@ export function Numbers({ m }: { m: Json }) {
 
 export function Team() {
   const app = useApp();
-  const [d, , err] = useLoad<Json>(() => api.get("/api/admin/team"), [app.tick]);
+  const [d, , err] = useLoad<Json>("team", () => api.get("/api/admin/team"), [app.tick]);
   return (
     <>
       <div className="stack tight">

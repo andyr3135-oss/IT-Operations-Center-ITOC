@@ -50,6 +50,20 @@ def sniff(data: bytes) -> str | None:
     return None
 
 
+# Lists read only what a card shows. The full `ai` column (scores of every
+# candidate) is large JSON; decoding it per row was half of the list time.
+LIST_SQL = """select id, title, category, rank, status, urgency, affected, created, updated, started, resolved, closed,
+  rating, assigned_by, reopen_count, flags, due, requester_id, assignee_id,
+  json_extract(ai, '$.decision') ai_decision, json_extract(ai, '$.classification.confidence') ai_conf,
+  json_extract(ai, '$.classification.category') ai_cat, json_extract(ai, '$.summary') ai_summary,
+  (select count(*) from attachments a where a.ticket_id = tickets.id) photos
+  from tickets"""
+SLA_SQL = "select id, created, due, resolved, flags from tickets"
+REVIEW_SQL = LIST_SQL.replace("\n  from tickets", ", ai\n  from tickets")
+PRIORITY_ORDER = "case rank when 'S' then 0 when 'A' then 1 when 'B' then 2 else 3 end"
+SHOW_MAX = 50   # queue cards on the overview; the counts still cover everything
+
+
 class Invalid(ValueError):
     """Bad input; message is shown to the user."""
 
@@ -108,6 +122,10 @@ class Desk:
     def user(self, uid):
         return self.store.one("select * from users where id=?", (uid,))
 
+    def people(self):
+        """Everyone by id, read once per request instead of once per row."""
+        return {u["id"]: u for u in self.store.q("select * from users")}
+
     def users(self, role=None):
         if role:
             return self.store.q("select * from users where role=? order by name", (role,))
@@ -161,13 +179,18 @@ class Desk:
         return {"due": t["due"], "left": round((due - end).total_seconds()), "used": round(min(used / total, 9), 3) if total else 1,
                 "breached": end > due}
 
-    def view(self, t, user, detail=False):
-        req, tech = self.user(t["requester_id"]), self.user(t["assignee_id"]) if t["assignee_id"] else None
+    def view(self, t, user, detail=False, people=None):
+        get = people.get if people is not None else self.user
+        req, tech = get(t["requester_id"]), get(t["assignee_id"]) if t["assignee_id"] else None
         v = {k: t[k] for k in ("id", "title", "category", "rank", "status", "urgency", "affected", "created", "updated",
                                "started", "resolved", "closed", "rating", "assigned_by", "reopen_count", "flags")}
         v.update(category_label=CATEGORIES[t["category"]], rank_label=RANKS[t["rank"]], rank_code=CODES[t["rank"]],
-                 status_label=STATUSES[t["status"]], photos=self.store.one("select count(*) n from attachments where ticket_id=?", (t["id"],))["n"],
+                 status_label=STATUSES[t["status"]],
+                 photos=t["photos"] if "photos" in t else self.store.one("select count(*) n from attachments where ticket_id=?", (t["id"],))["n"],
                  requester=self.public(req), assignee=self.public(tech), sla=self.sla(t))
+        if "ai_decision" in t:
+            v["ai"] = {"decision": t["ai_decision"], "confidence": t["ai_conf"], "category": t["ai_cat"], "summary": t["ai_summary"]}
+            return v
         ai = t["ai"] or {}
         v["ai"] = {"decision": ai.get("decision"), "confidence": (ai.get("classification") or {}).get("confidence"),
                    "category": (ai.get("classification") or {}).get("category"), "summary": ai.get("summary")}
@@ -186,22 +209,26 @@ class Desk:
 
     def list(self, user, scope="mine", status=None):
         if scope == "mine" and user["role"] == "employee":
-            rows = self.store.q("select * from tickets where requester_id=? order by id desc", (user["id"],))
+            rows = self.store.q(LIST_SQL + " where requester_id=? order by id desc", (user["id"],))
         elif scope == "mine":
-            rows = self.store.q("select * from tickets where assignee_id=? order by id desc", (user["id"],))
+            rows = self.store.q(LIST_SQL + " where assignee_id=? order by id desc", (user["id"],))
         elif scope == "board":
             if user["role"] == "employee":
                 raise Denied("담당자와 관리자만 볼 수 있습니다.")
-            rows = self.store.q(f"select * from tickets where status in {OPEN} order by id desc")
+            rows = self.store.q(LIST_SQL + f" where status in {OPEN} order by id desc")
         elif scope == "all":
             if user["role"] != "admin":
                 raise Denied("관리자만 볼 수 있습니다.")
-            rows = self.store.q("select * from tickets order by id desc limit 300")
+            if status and status not in STATUSES:
+                raise Invalid("상태가 올바르지 않습니다.")
+            rows = self.store.q(LIST_SQL + (" where status=?" if status else "") + " order by id desc limit 300",
+                                (status,) if status else ())
         else:
             raise Invalid("목록 범위가 올바르지 않습니다.")
         if status:
             rows = [r for r in rows if r["status"] == status]
-        return [self.view(r, user) for r in rows]
+        people = self.people()
+        return [self.view(r, user, people=people) for r in rows]
 
     # -- photos -------------------------------------------------------------
     @property
@@ -579,7 +606,7 @@ class Desk:
         self.require(user, "tech")
         return {"me": self.public(self.user(user["id"])), "month": self.performance(user["id"], self.month_start()),
                 "recent": [self.view(t, user) for t in self.store.q(
-                    "select * from tickets where assignee_id=? and status in ('resolved','closed') order by resolved desc limit 8",
+                    LIST_SQL + " where assignee_id=? and status in ('resolved','closed') order by resolved desc limit 8",
                     (user["id"],))]}
 
     def team_stats(self, user):
@@ -590,25 +617,33 @@ class Desk:
     # -- SLA watch ----------------------------------------------------------
     def tick(self):
         """Warn at 75 % of the promised time, flag a breach, once each."""
-        for t in self.store.q(f"select * from tickets where status in {OPEN}"):
+        self._ticked = self.now()
+        for t in self.store.q(SLA_SQL + f" where status in {OPEN}"):
             s = self.sla(t)
             flags = set(t["flags"] or [])
             new = set()
             if s["used"] >= 0.75 and "warn" not in flags:
                 new.add("warn")
-                self.event(t["id"], None, "sla_warning", f"약속 시간의 {round(s['used'] * 100)}%가 지났습니다.")
+                self.event(t["id"], None, "sla_warning", f"목표 시간의 {round(s['used'] * 100)}%가 지났습니다.")
             if s["breached"] and "breach" not in flags:
                 new.add("breach")
-                self.event(t["id"], None, "sla_breach", "약속 시간을 넘겼습니다. 관리자에게 알립니다.")
+                self.event(t["id"], None, "sla_breach", "목표 시간을 넘겼습니다. 관리자에게 알립니다.")
             if new:
                 self.store.update("tickets", t["id"], flags=sorted(flags | new))
 
     # -- admin overview -----------------------------------------------------
     def overview(self, user):
         self.require(user, "admin")
-        self.tick()
-        open_rows = self.store.q(f"select * from tickets where status in {OPEN}")
-        review = [self.view(t, user) | {"ai": t["ai"]} for t in open_rows if t["status"] == "new"]
+        # The background watcher ticks every 30 s; here only if it has not lately.
+        if (self.now() - getattr(self, "_ticked", datetime.min.replace(tzinfo=timezone.utc))).total_seconds() > 10:
+            self.tick()
+        people = self.people()
+        open_rows = self.store.q(LIST_SQL + f" where status in {OPEN}")
+        review = [self.view(t, user, people=people) | {"ai": t["ai"]}
+                  for t in self.store.q(REVIEW_SQL + f" where status='new' order by {PRIORITY_ORDER}, due limit {SHOW_MAX}")]
+        n_review = sum(1 for t in open_rows if t["status"] == "new")
+        slas = {t["id"]: self.sla(t) for t in open_rows}
+        risky = sorted((t for t in open_rows if slas[t["id"]]["used"] >= 0.75), key=lambda t: -slas[t["id"]]["used"])
         decisions = self.store.q("select e.*, t.title, t.rank, t.category from events e join tickets t on t.id=e.ticket_id where e.kind='ai' order by e.id desc limit 30")
         assigned_by = Counter(t["assigned_by"] for t in self.store.q("select assigned_by from tickets where assigned_by!='none'"))
         overrides = self.store.one("select count(*) n from events where kind='override'")["n"]
@@ -616,12 +651,11 @@ class Desk:
         ai_assigned = assigned_by.get("ai", 0) + assigned_by.get("admin_approved", 0)
         roster = []
         for s in self.tech_stats():
-            u = self.user(s["id"])
-            roster.append({**self.public(u), "open": s["open"], "today": s["today"]})
+            roster.append({**self.public(people[s["id"]]), "open": s["open"], "today": s["today"]})
         return {
-            "counts": {"open": len(open_rows), "review": len(review),
-                       "risk": sum(1 for t in open_rows if self.sla(t)["used"] >= 0.75),
-                       "breach": sum(1 for t in open_rows if self.sla(t)["breached"]),
+            "counts": {"open": len(open_rows), "review": n_review,
+                       "risk": len(risky),
+                       "breach": sum(1 for t in open_rows if slas[t["id"]]["breached"]),
                        "by_rank": Counter(t["rank"] for t in open_rows)},
             "review": review,
             "feed": [{"ticket_id": d["ticket_id"], "title": d["title"], "rank": d["rank"], "category": d["category"],
@@ -630,5 +664,5 @@ class Desk:
                          "kept": round(1 - overrides / ai_assigned, 3) if ai_assigned else None,
                          "by": dict(assigned_by)},
             "roster": roster, "settings": self.settings(), "model": self.model_info(),
-            "risk": [self.view(t, user) for t in open_rows if self.sla(t)["used"] >= 0.75],
+            "risk": [self.view(t, user, people=people) for t in risky[:SHOW_MAX]],
         }

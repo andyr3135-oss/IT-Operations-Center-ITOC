@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { Bot, Camera, Clock, Hourglass, ImagePlus, Users, X } from "lucide-react";
 import type { Meta, Person, Ticket, Sla } from "./api";
 
@@ -77,14 +77,30 @@ export function clock(iso?: string | null) {
 
 export const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v * 100)}%`);
 
+// One shared 30-second clock for every countdown on screen, instead of one
+// interval per card. It pauses while the tab is hidden.
+const clockSubs = new Set<() => void>();
+let clockNow = Date.now();
+let clockId = 0;
+function clockStart() {
+  if (clockId || document.hidden) return;
+  clockId = window.setInterval(() => { clockNow = Date.now(); clockSubs.forEach((f) => f()); }, 30000);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { clearInterval(clockId); clockId = 0; return; }
+  clockNow = Date.now(); clockSubs.forEach((f) => f()); if (clockSubs.size) clockStart();
+});
+function useClock(on: boolean) {
+  return useSyncExternalStore((cb) => {
+    if (!on) return () => {};
+    clockSubs.add(cb); clockStart();
+    return () => { clockSubs.delete(cb); if (!clockSubs.size) { clearInterval(clockId); clockId = 0; } };
+  }, () => clockNow);
+}
+
 /** Live countdown to the target time. */
 export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
-  const [, setNow] = useState(0);
-  useEffect(() => {
-    if (done) return;
-    const t = setInterval(() => setNow((n) => n + 1), 30000);
-    return () => clearInterval(t);
-  }, [done]);
+  useClock(!done && !!sla);
   if (!sla) return null;
   const left = done ? sla.left : Math.round((new Date(sla.due).getTime() - Date.now()) / 1000);
   const total = left / Math.max(0.001, 1 - sla.used) || 1;
@@ -138,12 +154,12 @@ export const Decision = ({ d }: { d?: string }) =>
 const STATUS_KIND: Record<string, string> = { new: "warn", assigned: "info", in_progress: "info", on_hold: "warn", resolved: "ok", closed: "" };
 export const Status = ({ q }: { q: Ticket }) => <span className={`tag ${STATUS_KIND[q.status] || ""}`}>{q.status_label}</span>;
 
-export function TicketCard({ q, show = "assignee" }: { q: Ticket; show?: "assignee" | "requester" }) {
+export const TicketCard = memo(function TicketCard({ q, show = "assignee" }: { q: Ticket; show?: "assignee" | "requester" }) {
   const done = q.status === "resolved" || q.status === "closed";
   const cls = q.sla && !done ? (q.sla.breached ? " breach" : q.sla.used >= 0.75 ? " risk" : "") : "";
   const who = show === "assignee" ? q.assignee : q.requester;
   return (
-    <a className={`quest${cls}`} href={`#/ticket/${q.id}`}>
+    <a className={`quest p-${q.rank}${cls}`} href={`#/ticket/${q.id}`}>
       <Prio r={q.rank} />
       <div className="grow">
         <div className="t">{q.title}</div>
@@ -169,7 +185,7 @@ export function TicketCard({ q, show = "assignee" }: { q: Ticket; show?: "assign
       </div>
     </a>
   );
-}
+});
 
 export function Panel({ title, icon, actions, children, className = "", bodyClass = "body" }: {
   title?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string;
@@ -189,17 +205,28 @@ export function Panel({ title, icon, actions, children, className = "", bodyClas
 
 export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
 
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): [T | null, () => void, string] {
-  const [data, setData] = useState<T | null>(null);
+// Last answer per screen, so going back to a page shows it at once while the
+// fresh copy loads (no "불러오는 중" flash). Cleared when the person changes.
+const loadCache = new Map<string, unknown>();
+export const clearLoadCache = () => loadCache.clear();
+
+export function useLoad<T>(key: string, fn: () => Promise<T>, deps: unknown[]): [T | null, () => void, string] {
+  const [state, setState] = useState<{ key: string; data: T | null }>(() => ({ key, data: (loadCache.get(key) as T) ?? null }));
   const [err, setErr] = useState("");
   const [n, setN] = useState(0);
   useEffect(() => {
     let live = true;
-    fn().then((d) => live && (setData(d), setErr(""))).catch((e) => live && setErr(String(e.message || e)));
+    fn().then((d) => {
+      if (!live) return;
+      loadCache.set(key, d);
+      setState({ key, data: d }); setErr("");
+    }).catch((e) => live && setErr(String(e.message || e)));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, n]);
-  return [data, () => setN((x) => x + 1), err];
+  }, [key, ...deps, n]);
+  const reload = useCallback(() => setN((x) => x + 1), []);
+  const data = state.key === key ? state.data : ((loadCache.get(key) as T) ?? null);
+  return [data, reload, data ? "" : err];
 }
 
 export const Loading = ({ err }: { err?: string }) =>

@@ -5,7 +5,7 @@ import "./styles.css";
 
 const saved = localStorage.getItem("itoc-theme");
 document.documentElement.dataset.theme =
-  saved || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

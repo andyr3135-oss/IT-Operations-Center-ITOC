@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, Json, Meta, Person } from "./api";
 import { go, useRoute } from "./route";
-import { AppCtx, Avatar, Loading, useToasts } from "./ui";
+import { AppCtx, Avatar, Loading, useToasts, clearLoadCache } from "./ui";
 import { EmployeeHome, Guides, NewRequest } from "./employee";
 import { Board, MyStats, Team } from "./tech";
 import { AllTickets, Control, Policy } from "./admin";
@@ -39,7 +39,7 @@ function navFor(role: Person["role"]): Nav[] {
 }
 
 function useTheme(): [string, () => void] {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "dark");
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "light");
   const flip = () => {
     const t = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = t;
@@ -81,6 +81,7 @@ export default function App() {
 
   const pick = async (id: number) => {
     const r = await api.post("/api/session/persona", { user_id: id });
+    clearLoadCache();
     setSession({ ...session, me: r.me });
     go(MODES[r.me.role as Person["role"]].home);
   };

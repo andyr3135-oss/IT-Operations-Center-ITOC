@@ -45,6 +45,9 @@ create table if not exists audit(
   detail text default '', at text not null);
 create table if not exists settings(key text primary key, value text not null);
 create index if not exists tickets_status on tickets(status);
+create index if not exists tickets_assignee on tickets(assignee_id, status);
+create index if not exists tickets_requester on tickets(requester_id);
+create index if not exists events_kind on events(kind);
 create index if not exists events_ticket on events(ticket_id);
 create index if not exists attachments_ticket on attachments(ticket_id);
 """
