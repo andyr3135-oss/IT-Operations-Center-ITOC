@@ -29,7 +29,7 @@ THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
     "tech": ["board", "stats", "guides"],
-    "admin": ["control", "notify", "policy", "all", "team", "guides"],
+    "admin": ["control", "all", "team", "guides", "settings/assign", "settings/auto", "settings/holidays", "settings/alerts"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -218,14 +218,15 @@ def main():
             expect(review).to_be_visible()
             review.get_by_role("button", name="승인").click()
             expect(pg.locator(".toast", has_text="님에게 배정했습니다.")).to_be_visible()
-            pg.goto(base + "/#/policy")
+            pg.get_by_role("navigation", name="주 메뉴").first.get_by_role("link", name="설정").click()
             pg.locator(".matrix-row", has_text="보안 의심").get_by_text("승인").click()
             pg.get_by_role("button", name="저장").click()
-            expect(pg.locator(".toast", has_text="배정 정책을 저장했습니다")).to_be_visible()
+            expect(pg.locator(".toast", has_text="설정을 저장했습니다")).to_be_visible()
             pg.goto(base + "/#/control")
             pg.get_by_role("button", name="시연 요청 3건").click()
             expect(pg.locator(".toast", has_text="시연용 요청 3건이 접수되었습니다.")).to_be_visible()
             # a quest page with the score sheet and the override controls
+            pg.goto(base + "/#/settings/assign")
             first = pg.locator(".feeditem").first
             first.click()
             expect(pg.get_by_text("자동 분류·배정 근거")).to_be_visible()
@@ -387,10 +388,21 @@ def main():
             pg.get_by_role("button", name="반복 문제 찾기").click()
             expect(pg.locator(".proposal", has_text="자동 초안")).to_contain_text("비슷한 요청 3건")
             pg.screenshot(path=str(out / "flow-guide-draft.png"), full_page=True)
-            # days off: a run of days is listed, one is removed, unsaved policy edits survive
-            pg.goto(base + "/#/policy")
-            threshold = pg.get_by_label("확신도 기준")
-            threshold.fill("0.6")
+            # one tab saves only its own settings, and data that arrives late keeps the edit
+            pg.route("**/api/admin/overview", lambda r: (time.sleep(0.6), r.continue_()))
+            pg.goto(base + "/#/settings/auto")
+            pg.get_by_label("완료 후 다시 열 수 있는 기간").fill("5")
+            pg.wait_for_timeout(1200)
+            expect(pg.get_by_label("완료 후 다시 열 수 있는 기간")).to_have_value("5")
+            pg.unroute("**/api/admin/overview")
+            desk.update_settings(desk.users("admin")[0], {"threshold": 0.5})
+            pg.get_by_role("button", name="저장").click()
+            expect(pg.locator(".toast", has_text="설정을 저장했습니다").last).to_be_visible()
+            if (desk.settings()["reopen_days"], desk.settings()["threshold"]) != (5, 0.5):
+                problems.append("자동 처리 탭 저장이 다른 탭 설정을 덮어씀")
+            desk.update_settings(desk.users("admin")[0], {"threshold": 0.45, "reopen_days": 7})
+            # days off: a run of days is listed, one is removed
+            pg.get_by_role("navigation", name="설정 메뉴").get_by_role("link", name="휴무일").click()
             box2 = pg.locator(".panel", has=pg.get_by_role("heading", name="휴무일"))
             day = [(datetime.now() + timedelta(days=n)).date().isoformat() for n in (30, 31)]
             box2.get_by_label("시작일").fill(day[0])
@@ -400,7 +412,6 @@ def main():
             expect(box2.locator(".member")).to_have_count(2)
             box2.locator(".member button").first.click()
             expect(box2.locator(".member")).to_have_count(1)
-            expect(threshold).to_have_value("0.6")
             # Friday 22:00: only P1 keeps running (a past date, so the watcher closes nothing)
             real = desk.clock
             desk.clock = lambda: datetime.fromisoformat("2026-12-04T22:00:00+09:00")
@@ -427,6 +438,7 @@ def main():
             notifier.start()
             pg.goto(base + "/#/control")
             pg.get_by_role("link", name="긴급 알림을 받을 메신저나 문자가 연결되지 않았습니다").click()
+            expect(pg.get_by_role("button", name="시험 보내기")).to_be_disabled()   # visible before anything is connected
             pg.get_by_label("웹훅 주소").fill("https://example.com/hook")
             pg.get_by_role("button", name="연결").first.click()
             expect(pg.locator(".toast", has_text="웹훅 주소만 쓸 수 있습니다")).to_be_visible()
@@ -504,7 +516,7 @@ def main():
                         overflow(pg, f"{tag} {role}/{name}")
                         words(pg, f"{tag} {role}/{name}")
                         if w in (390, 1600) or name in ("control", "board", "home"):
-                            pg.screenshot(path=str(out / f"{tag}-{role}-{name}.png"), full_page=True)
+                            pg.screenshot(path=str(out / f"{tag}-{role}-{name.replace('/', '-')}.png"), full_page=True)
                     if w < 900:
                         expect(pg.locator(".tabbar")).to_be_visible()
                     else:

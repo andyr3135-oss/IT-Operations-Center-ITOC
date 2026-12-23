@@ -42,8 +42,6 @@ export function NotifyPage() {
   const linked = (on: boolean, text: string) => <span className={`tag ${on ? "ok" : ""}`}>{on ? text : "연결 안 됨"}</span>;
 
   return (
-    <>
-      <div className="pagehead"><h1>알림 설정</h1><a className="btn" href="#/policy">배정 정책</a></div>
       <div className="split">
         <div className="stack">
           <Panel title="메신저" icon={<MessagesSquare size={18} aria-hidden="true" />} actions={linked(!!v.messenger, `${v.messenger?.label} 연결됨`)}>
@@ -54,10 +52,9 @@ export function NotifyPage() {
               <label className="field">웹훅 주소<input type="password" autoComplete="new-password" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Slack · Discord · Teams" /></label>
               <div className="row">
                 <button className="btn primary" disabled={busy || !url.trim()}>{v.messenger ? "바꾸기" : "연결"}</button>
-                {v.messenger && <>
-                  <button type="button" className="btn" disabled={busy} onClick={() => run("test", { channel: "messenger" }, "메신저로 시험 알림을 보냈습니다.")}><Send size={15} aria-hidden="true" />시험 보내기</button>
-                  <button type="button" className="btn ghost" disabled={busy} onClick={() => run("messenger", { url: null }, "메신저 연결을 해제했습니다.")}><Unplug size={15} aria-hidden="true" />해제</button>
-                </>}
+                <button type="button" className="btn" disabled={busy || !v.messenger} onClick={() => run("test", { channel: "messenger" }, "메신저로 시험 알림을 보냈습니다.")}><Send size={15} aria-hidden="true" />시험 보내기</button>
+                {v.messenger && <button type="button" className="btn ghost" disabled={busy} onClick={() => run("messenger", { url: null }, "메신저 연결을 해제했습니다.")}><Unplug size={15} aria-hidden="true" />해제</button>}
+                {!v.messenger && <span className="small muted">연결하면 시험할 수 있습니다</span>}
               </div>
             </form>
           </Panel>
@@ -96,8 +93,8 @@ export function NotifyPage() {
                     <li className="member" key={p.id}>
                       <Avatar p={p} size="sm" />
                       <span className="holiday"><b>{p.name}</b><span className="muted mono">{p.phone}</span></span>
-                      {v.sms && <button className="btn small" disabled={busy} aria-label={`${p.name}에게 시험 문자`}
-                        onClick={() => run("test", { channel: "sms", user_id: p.id }, `${p.name} 님에게 시험 문자를 보냈습니다.`)}>시험</button>}
+                      <button className="btn small" disabled={busy || !v.sms} aria-label={`${p.name}에게 시험 문자`}
+                        onClick={() => run("test", { channel: "sms", user_id: p.id }, `${p.name} 님에게 시험 문자를 보냈습니다.`)}>시험 보내기</button>
                       <button className="icon-btn" disabled={busy} aria-label={`${p.name} 번호 삭제`} onClick={() => run("phone", { user_id: p.id, phone: "" }, "번호를 지웠습니다.")}><X size={14} aria-hidden="true" /></button>
                     </li>
                   ))}
@@ -130,6 +127,5 @@ export function NotifyPage() {
           </Panel>
         </div>
       </div>
-    </>
   );
 }

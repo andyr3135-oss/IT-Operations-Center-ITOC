@@ -8,8 +8,8 @@ import { AppCtx, Avatar, Loading, useToasts, clearLoadCache } from "./ui";
 import { EmployeeHome, NewRequest } from "./employee";
 import { Guides } from "./guides";
 import { Board, MyStats, Team } from "./tech";
-import { AllTickets, Control, Policy } from "./admin";
-import { NotifyPage } from "./notify";
+import { AllTickets, Control } from "./admin";
+import { Settings } from "./settings";
 import { TicketPage } from "./ticket";
 import { IncidentPage } from "./incidents";
 import { TeamChat } from "./chat";
@@ -36,10 +36,10 @@ function navFor(role: Person["role"], guideTodo: number): Nav[] {
     ];
   return [
     { to: "control", label: "운영 현황", icon: LayoutGrid },
-    { to: "policy", label: "배정 정책", icon: SlidersHorizontal },
     { to: "all", label: "전체 요청", icon: ListChecks },
     { to: "team", label: "담당자 현황", icon: Users },
     { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "승인 대기" },
+    { to: "settings", label: "설정", icon: SlidersHorizontal },
   ];
 }
 
@@ -118,7 +118,7 @@ export default function App() {
   const nav = navFor(me.role, guideTodo);
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
-    home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], policy: ["admin"], notify: ["admin"], all: ["admin"],
+    home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], settings: ["admin"], all: ["admin"],
     team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"], incident: ["tech", "admin"],
   };
   const page = allowed[here]?.includes(me.role) ? here : mode.home;
@@ -132,13 +132,12 @@ export default function App() {
     case "stats": body = <MyStats />; break;
     case "team": body = <Team />; break;
     case "control": body = <Control />; break;
-    case "policy": body = <Policy />; break;
-    case "notify": body = <NotifyPage />; break;
+    case "settings": body = <Settings tab={route[1]} />; break;
     case "all": body = <AllTickets />; break;
     case "incident": body = <IncidentPage id={Number(route[1])} />; break;
     case "ticket": body = <TicketPage id={Number(route[1])} />; break;
   }
-  const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : page === "notify" ? "알림 설정" : nav.find((n) => n.to === page)?.label || "";
+  const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : nav.find((n) => n.to === page)?.label || "";
   const ModeIcon = mode.icon;
 
   return (
