@@ -123,6 +123,13 @@ export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
   );
 }
 
+/** Time left before an unanswered ticket completes by itself. */
+export function answerLeft(q: Ticket) {
+  if (!q.answer_due) return "";
+  const left = (new Date(q.answer_due).getTime() - Date.now()) / 1000;
+  return left <= 60 ? "곧 자동 완료" : `${duration(left)} 뒤 자동 완료`;
+}
+
 const STAGES = ["접수", "자동 분류", "배정", "처리", "완료"];
 export function stageOf(q: Ticket) {
   if (q.status === "closed") return 5;
@@ -170,7 +177,8 @@ export const TicketCard = memo(function TicketCard({ q, show = "assignee", lite 
           <div className="t">{q.title}</div>
           <div className="meta">
             {q.assignee ? <span>{q.assignee.name}</span> : <span>배정 중</span>}
-            <span>{ago(q.created)}</span>
+            {q.incident?.open && <span>{q.incident.title}</span>}
+            {q.answer_due ? <span className="due">{answerLeft(q)}</span> : <span>{ago(q.created)}</span>}
           </div>
         </div>
         <div className="side"><Status q={q} /></div>
@@ -187,6 +195,8 @@ export const TicketCard = memo(function TicketCard({ q, show = "assignee", lite 
           {q.photos > 0 && <span className="row"><Camera size={12} aria-hidden="true" />{q.photos}</span>}
           <span className="row"><Clock size={12} aria-hidden="true" />{ago(q.created)}</span>
           {q.status === "new" && <Decision d={q.ai?.decision} />}
+          {q.incident?.open && <span>{q.incident.title}</span>}
+          {q.answer_due && <span>{answerLeft(q)}</span>}
         </div>
       </div>
       <div className="side">

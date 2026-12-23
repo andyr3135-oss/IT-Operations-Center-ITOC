@@ -1,11 +1,11 @@
 import { ReactNode, useEffect, useState } from "react";
-import { Check, EyeOff, Pencil, Plus, Search, Send, Trash2, Undo2 } from "lucide-react";
+import { Check, EyeOff, Pencil, Plus, Search, Send, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { api, Json, Person } from "./api";
 import { ago, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
 
 interface Guide {
   id: number; category: string; category_label: string; title: string; steps: string[]; uses: number; created: string;
-  status?: "pending" | "rejected" | "approved"; status_label?: string; ticket_id?: number | null; note?: string; author?: Person | null;
+  status?: "pending" | "rejected" | "approved"; status_label?: string; ticket_id?: number | null; note?: string; sources?: number[]; author?: Person | null;
 }
 type Draft = Pick<Guide, "category" | "title" | "steps">;
 
@@ -40,6 +40,17 @@ export function Guides() {
   return (
     <>
       <PageHead title="해결 가이드" count={data?.items.length}>
+        {role === "admin" && (
+          <button className="btn" onClick={async () => {
+            try {
+              const n = (await api.post("/api/guides/drafts")).created;
+              app.toast(n ? `반복 문제 ${n}건의 초안을 만들었습니다.` : "새로 만들 초안이 없습니다.");
+              app.bump();
+            } catch (e) {
+              app.toast((e as Error).message, "bad");
+            }
+          }}><Sparkles size={16} aria-hidden="true" />반복 문제 찾기</button>
+        )}
         {role !== "employee" && !adding && (
           <button className="btn primary" onClick={() => setAdding(true)}><Plus size={16} aria-hidden="true" />{role === "admin" ? "가이드 추가" : "가이드 제안"}</button>
         )}
@@ -156,6 +167,7 @@ function Proposal({ g, admin, run }: { g: Guide; admin: boolean; run: Run }) {
         <span className="row">
           <span className={`tag ${g.status === "rejected" ? "bad" : "warn"}`}>{g.status_label}</span>
           <span className="tag info">{g.category_label}</span>
+          {!!g.sources?.length && <span className="tag ai"><Sparkles size={12} aria-hidden="true" />자동 초안</span>}
         </span>
         <span className="row tiny muted">
           {admin && g.author && <span>{g.author.name}</span>}
@@ -170,6 +182,9 @@ function Proposal({ g, admin, run }: { g: Guide; admin: boolean; run: Run }) {
         <>
           <b>{g.title}</b>
           <Steps steps={g.steps} />
+          {!!g.sources?.length && (
+            <div className="row tiny muted">비슷한 요청 {g.sources.length}건{g.sources.slice(0, 5).map((x) => <a key={x} href={`#/ticket/${x}`}>{tno(x)}</a>)}</div>
+          )}
           {g.status === "rejected" && <div className="callout bad"><b>반려 이유</b> {g.note}</div>}
           {mode === "reject" ? (
             <form className="row" onSubmit={(e) => { e.preventDefault(); go(() => api.post(`/api/guides/${g.id}/review`, { approve: false, note }), "이유와 함께 반려했습니다."); }}>

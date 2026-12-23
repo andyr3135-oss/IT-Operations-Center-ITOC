@@ -121,7 +121,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         me(request)
         b = await request.json()
         title, body = desk.check_text(b.get("title") or "제목", b.get("body", ""))
-        return desk.preview(title, body, int(b.get("urgency", 1)), int(b.get("affected", 1)))
+        return desk.report_preview(title, body, int(b.get("urgency", 1)), int(b.get("affected", 1)))
 
     @app.get("/api/tickets")
     def tickets(request: Request, scope: str = "mine", status: str | None = None):
@@ -130,7 +130,8 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.post("/api/tickets")
     async def new_ticket(request: Request):
         b = await request.json()
-        tid = desk.create(me(request), b.get("title"), b.get("body"), b.get("urgency", 1), b.get("affected", 1))
+        tid = desk.create(me(request), b.get("title"), b.get("body"), b.get("urgency", 1), b.get("affected", 1),
+                          b.get("incident_id"))
         return desk.view(desk.ticket(tid), me(request), detail=True)
 
     @app.get("/api/tickets/{tid}")
@@ -215,6 +216,10 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def guide_proposals(request: Request):
         return {"items": desk.guide_proposals(me(request))}
 
+    @app.post("/api/guides/drafts")
+    def guide_drafts(request: Request):
+        return desk.find_drafts(me(request))
+
     @app.get("/api/guides/archived")
     def guide_archived(request: Request):
         return {"items": desk.archived_guides(me(request))}
@@ -252,6 +257,30 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         return desk.update_tech(me(request), uid, await request.json())
 
     # -- admin --------------------------------------------------------------
+    # -- incidents ----------------------------------------------------------
+    @app.get("/api/incidents")
+    def incidents(request: Request):
+        return {"items": desk.incidents(me(request))}
+
+    @app.post("/api/incidents")
+    async def incident_new(request: Request):
+        u, b = me(request), await request.json()
+        return desk.group(u, b.get("ticket_ids"), b.get("title"), b.get("lead_id"))
+
+    @app.post("/api/incidents/rule-out")
+    async def incident_rule_out(request: Request):
+        u, b = me(request), await request.json()
+        return desk.rule_out(u, b.get("ticket_ids"))
+
+    @app.get("/api/incidents/{iid}")
+    def incident(request: Request, iid: int):
+        return desk.incident_view(me(request), iid)
+
+    @app.post("/api/incidents/{iid}/action")
+    async def incident_action(request: Request, iid: int):
+        u, b = me(request), await request.json()
+        return desk.incident_act(u, iid, b.get("action", ""), b)
+
     # -- team chat ----------------------------------------------------------
     @app.get("/api/chat")
     def chat(request: Request, after: int = 0, before: int | None = None):
@@ -289,6 +318,8 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     async def simulate(request: Request):
         u, b = me(request), await request.json()
         n = max(1, min(int(b.get("count", 3)), 6))
+        if b.get("outage"):
+            return {"created": seeding.simulate_outage(desk, u)}
         return {"created": seeding.simulate(desk, u, n)}
 
     # -- web app ------------------------------------------------------------

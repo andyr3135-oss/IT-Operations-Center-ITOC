@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BarChart3, ClipboardList, Inbox, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
+import { Incident, IncidentCard } from "./incidents";
 import { Avatar, Empty, Loading, Panel, pct, TicketCard, useApp, useLoad, PageHead } from "./ui";
 
 const ORDER = { S: 0, A: 1, B: 2, C: 3 } as const;
@@ -11,13 +12,15 @@ export function Board() {
   const me = app.me;
   const [mine, , e1] = useLoad<{ items: Ticket[] }>("tech-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
   const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", () => api.get("/api/tickets?scope=board"), [app.tick]);
+  const [inc] = useLoad<{ items: Incident[] }>("tech-incidents", () => api.get("/api/incidents"), [app.tick]);
   const [filter, setFilter] = useState("all");
   if (!mine || !board) return <Loading err={e1 || e2} />;
-  const active = mine.items.filter((q) => ["assigned", "in_progress", "on_hold"].includes(q.status)).sort(byUrgency);
+  const outages = (inc?.items || []).filter((i) => i.lead.id === me.id);
+  const active = mine.items.filter((q) => !q.incident?.open && ["assigned", "in_progress", "on_hold"].includes(q.status)).sort(byUrgency);
   const waiting = mine.items.filter((q) => q.status === "resolved");
   const open = board.items.filter((q) => q.status === "new").sort(byUrgency);
   const others = board.items.filter((q) => q.assignee && q.assignee.id !== me.id && (filter === "all" || q.rank === filter)).sort(byUrgency);
-  const load = active.length;
+  const load = active.length + outages.length; // an outage is one piece of work
   return (
     <>
       <div className="pagehead">
@@ -30,8 +33,9 @@ export function Board() {
         <div className="stack">
           <Panel title="내 업무" icon={<ClipboardList size={18} aria-hidden="true" />}>
             <div className="quests">
+              {outages.map((i) => <IncidentCard key={i.id} i={i} />)}
               {active.map((q) => <TicketCard key={q.id} q={q} show="requester" />)}
-              {active.length === 0 && <Empty>처리 중인 요청이 없습니다.</Empty>}
+              {load === 0 && <Empty>처리 중인 요청이 없습니다.</Empty>}
             </div>
           </Panel>
           {waiting.length > 0 && (

@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { ArrowLeft, Bot, MessagesSquare, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, BookOpen, Upload } from "lucide-react";
+import { ArrowLeft, Bot, Siren, MessagesSquare, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, BookOpen, Upload } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import {
   Avatar, clock, Decision, Empty, Fill, Gallery, Loading, Panel, PhotoPicker, Picked, Prio, Status, Timer, Track,
-  uploadPhotos, useApp, useLoad, tno } from "./ui";
+  answerLeft, uploadPhotos, useApp, useLoad, tno } from "./ui";
 
 const EVENT_LABEL: Record<string, [string, string]> = {
   created: ["요청 접수", "me"], ai: ["자동 분류", "ai"], assigned: ["담당자 배정", "ok"], started: ["처리 시작", "ok"],
   hold: ["요청자 확인 요청", "warn"], resumed: ["다시 진행", "ok"], resolved: ["해결 보고", "ok"], closed: ["완료", "ok"],
   reopened: ["다시 열림", "warn"], comment: ["메시지", ""], override: ["관리자가 자동 배정 변경", "warn"],
   reclassified: ["분야·우선순위 수정", "warn"], sla_warning: ["목표 시간 임박", "warn"], sla_breach: ["목표 시간 초과", "bad"],
-  handoff: ["담당자 교대", "warn"], photo: ["사진 첨부", "me"],
+  handoff: ["담당자 교대", "warn"], incident: ["장애 묶음", "warn"], notice: ["장애 안내", "warn"], reminder: ["답변 요청", "warn"], photo: ["사진 첨부", "me"],
 };
 
 type After = (p: Promise<Json>, msg: string) => Promise<void>;
@@ -70,6 +70,12 @@ export function TicketPage({ id }: { id: number }) {
         </div>
         <Prio r={q.rank} full />
       </section>
+      {q.incident?.open && (
+        <div className="callout warn row between">
+          <span className="row"><Siren size={18} aria-hidden="true" /><b>{q.incident.title}</b> 여러 요청을 함께 처리하고 있습니다.</span>
+          {role !== "employee" && <a className="btn small" href={`#/incident/${q.incident.id}`}>장애 열기</a>}
+        </div>
+      )}
       <Track q={q} />
 
       <div className="split">
@@ -177,7 +183,7 @@ function AssigneeCard({ q }: { q: Ticket }) {
           </div>
         </div>
         {q.assigned_by !== "none" && <span className="tag ai">
-          {({ ai: "자동 배정", admin: "관리자 지정", admin_approved: "추천 승인", self: "직접 맡음" } as Record<string, string>)[q.assigned_by] || q.assigned_by}
+          {({ ai: "자동 배정", admin: "관리자 지정", admin_approved: "추천 승인", self: "직접 맡음", incident: "장애 묶음" } as Record<string, string>)[q.assigned_by] || q.assigned_by}
         </span>}
       </div>
     </Panel>
@@ -204,6 +210,7 @@ function AiPanel({ q, after }: { q: Ticket; after: After }) {
   const [rank, setRank] = useState<string>(q.rank);
   const [why, setWhy] = useState("");
   const open = !["resolved", "closed"].includes(q.status);
+  const alone = !q.incident?.open; // grouped tickets change hands on the incident page
   // Each factor's segment is its share of the score, so the bar length is the score.
   const wsum = Object.values((ai.weights || {}) as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
   const sugName = (ai.candidates || []).find((c: Json) => c.user_id === ai.suggested)?.name;
@@ -259,7 +266,7 @@ function AiPanel({ q, after }: { q: Ticket; after: After }) {
             </div>
           </div>
         )}
-        {isAdmin && open && (
+        {isAdmin && open && alone && (
           <div className="stack control">
             <span className="eyebrow">관리자 조정</span>
             {q.status === "new" && ai.suggested && (
@@ -329,6 +336,7 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
   const [note, setNote] = useState("");
   const [stars, setStars] = useState(0);
 
+  if (q.incident?.open && me.role !== "employee") return null;
   if (me.role === "tech" && q.status === "new") {
     return (
       <Panel title="직접 맡기" className="glow">
@@ -375,9 +383,12 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
       </Panel>
     );
   }
+  if (q.requester.id === me.id && q.status === "on_hold") {
+    return <div className="callout warn"><b>담당자가 답을 기다립니다.</b> 아래에 메시지를 남겨 주세요. {answerLeft(q)}</div>;
+  }
   if (q.requester.id === me.id && q.status === "resolved") {
     return (
-      <Panel title="해결되었나요?" className="glow">
+      <Panel title="해결되었나요?" className="glow" actions={<span className="tag warn">{answerLeft(q)}</span>}>
         <div className="stack">
           <div className="stars" role="radiogroup" aria-label="만족도">
             {[1, 2, 3, 4, 5].map((n) => (
@@ -403,9 +414,17 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
     return (
       <Panel title="완료">
         <div className="row between">
-          <span className="row">{[1, 2, 3, 4, 5].map((n) => <Star key={n} size={18} className={n <= (q.rating || 0) ? "gold" : "faint"} fill={n <= (q.rating || 0) ? "currentColor" : "none"} aria-hidden="true" />)}<span className="sr">만족도 {q.rating}</span></span>
+          <span className="row">{!q.rating && <span className="tag">{q.flags.includes("auto_closed") ? "자동 완료" : "완료"}</span>}{!!q.rating && [1, 2, 3, 4, 5].map((n) => <Star key={n} size={18} className={n <= (q.rating || 0) ? "gold" : "faint"} fill={n <= (q.rating || 0) ? "currentColor" : "none"} aria-hidden="true" />)}{!!q.rating && <span className="sr">만족도 {q.rating}</span>}</span>
           <span className="small muted">{clock(q.closed)} 완료</span>
         </div>
+        {q.can_reopen && (
+          <div className="row gap-top">
+            <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="다시 안 되는 점" aria-label="다시 여는 이유" maxLength={500} />
+            <button className="btn" disabled={!note.trim()} onClick={() => after(act("reopen", { note }), "다시 열었습니다.")}>
+              <RotateCcw size={16} aria-hidden="true" />다시 열기
+            </button>
+          </div>
+        )}
       </Panel>
     );
   }

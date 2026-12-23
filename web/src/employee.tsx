@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Bot, Check, Plus, Send } from "lucide-react";
+import { BookOpen, Bot, Check, Plus, Send, Siren } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { go } from "./route";
 import { Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
@@ -75,11 +75,11 @@ export function NewRequest() {
     return () => clearTimeout(timer.current);
   }, [title, body, urgency, affected]);
 
-  const submit = async () => {
+  const submit = async (incident_id?: number) => {
     setBusy(true);
     let q: Json = null;
     try {
-      q = await api.post("/api/tickets", { title, body, urgency, affected });
+      q = await api.post("/api/tickets", { title, body, urgency, affected, ...(incident_id ? { incident_id } : {}) });
       if (photos.length) await uploadPhotos(q.id, photos);
       photos.forEach((x) => URL.revokeObjectURL(x.url));
       app.toast(q.assignee ? `접수했습니다. 담당자: ${q.assignee.name}` : "접수했습니다. 관리자가 담당자를 배정합니다.");
@@ -138,13 +138,21 @@ export function NewRequest() {
             </fieldset>
             <div className="row between">
               <span className="small muted">{pv && !pv.clear ? "내용을 조금 더 적으면 더 정확하게 배정됩니다." : ""}</span>
-              <button className="btn primary big" disabled={busy || title.trim().length < 2} onClick={submit}>
+              <button className="btn primary big" disabled={busy || title.trim().length < 2} onClick={() => submit()}>
                 <Send size={18} aria-hidden="true" />{busy ? "접수 중…" : "접수하기"}
               </button>
             </div>
           </div>
         </Panel>
         <div className="stack">
+          {pv?.incident && (
+            <Panel title="이미 처리 중인 장애" icon={<Siren size={18} aria-hidden="true" />} className="glow">
+              <div className="stack">
+                <b>{pv.incident.title}</b>
+                <button className="btn primary" disabled={busy} onClick={() => submit(pv.incident.id)}><Check size={16} aria-hidden="true" />나도 같은 문제예요</button>
+              </div>
+            </Panel>
+          )}
           <Panel title="자동 분류 미리보기" icon={<Bot size={18} aria-hidden="true" />}>
             {!pv ? (
               <Empty>제목을 입력하면 표시됩니다.</Empty>

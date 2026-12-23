@@ -41,6 +41,11 @@ class Triage(unittest.TestCase):
             "팀 전체 Git push가 거부됩니다 LFS 용량 초과": "devenv",
             "테스트폰 대여 요청 안드로이드": "devkit",
             "피싱 메일 링크를 눌렀습니다": "security",
+            "수상한 메일 첨부파일을 열었어요": "security",
+            "피싱 메일이 온 것 같아요": "security",
+            "이상한 메일이 왔어요 링크가 있어요": "security",
+            "메일 비밀번호를 잊었어요": "account",
+            "메일이 안 보내져요 아웃룩에서 전송이 실패합니다": "software",
             "비밀번호를 잊어서 로그인이 안 돼요": "account",
             "모니터가 인식이 안 돼요": "hardware",
         }

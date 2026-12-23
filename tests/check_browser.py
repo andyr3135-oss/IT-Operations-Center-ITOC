@@ -77,6 +77,10 @@ def serve(data):
     return f"http://127.0.0.1:{port}", server
 
 
+def app_of(server):
+    return server.config.app
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="itoc-screens-"),
@@ -316,6 +320,76 @@ def main():
             expect(pg.locator(".page > .grid3")).to_contain_text(name)
             card.get_by_role("button", name="내리기").click()
             expect(down.locator(".count")).to_have_text("1")
+            # outage: suggested, grouped, joined by a fourth person, handled once
+            pg.goto(base + "/#/control")
+            pg.get_by_role("button", name="시연 장애").click()
+            box = pg.get_by_role("group", name="같은 장애로 보임")
+            expect(box.locator(".member")).to_have_count(3)
+            box.get_by_label("장애 이름").fill("메일 전송 장애")
+            box.get_by_label("맡을 담당자").select_option(label=[o for o in box.locator("select option").all_inner_texts() if o.startswith("강태호")][0])
+            pg.screenshot(path=str(out / "flow-incident-suggest.png"), full_page=True)
+            box.get_by_role("button", name="3건 묶기").click()
+            expect(box).to_have_count(0)
+            pg.locator("a.quest", has_text="메일 전송 장애").click()
+            expect(pg.locator(".member")).to_have_count(3)
+            iid = pg.url.rsplit("/", 1)[-1]
+            become(pg, "employee")
+            pg.goto(base + "/#/new")
+            pg.get_by_label("제목").fill("메일 전송이 안 돼요")
+            pg.get_by_label("자세한 내용").fill("아웃룩에서 메일을 보내면 실패합니다")
+            expect(pg.locator(".panel", has_text="이미 처리 중인 장애")).to_contain_text("메일 전송 장애")
+            pg.screenshot(path=str(out / "flow-incident-join.png"), full_page=True)
+            pg.get_by_role("button", name="나도 같은 문제예요").click()
+            pg.wait_for_url("**/#/ticket/*")
+            joined = pg.url.rsplit("/", 1)[-1]
+            expect(pg.locator(".callout.warn", has_text="메일 전송 장애")).to_be_visible()
+            become(pg, "tech")
+            pg.locator("a.quest", has_text="메일 전송 장애").click()
+            pg.get_by_role("button", name="처리 시작").click()
+            pg.get_by_label("안내 내용").fill("20분 안에 복구 예정입니다")
+            pg.get_by_role("button", name="안내 보내기").click()
+            expect(pg.get_by_label("안내 내용")).to_have_value("")
+            pg.get_by_label("조치 내용").fill("조치: 메일 서버를 재시작했습니다")
+            pg.screenshot(path=str(out / "flow-incident-handle.png"), full_page=True)
+            pg.get_by_role("button", name="4건 해결 보고").click()
+            expect(pg.locator(".member", has_text="확인 대기")).to_have_count(4)
+            become(pg, "employee")
+            expect(pg.locator(".quest .due").first).to_contain_text("뒤 자동 완료")
+            pg.goto(f"{base}/#/ticket/{joined}")
+            expect(pg.get_by_text("20분 안에 복구 예정입니다")).to_be_visible()
+            expect(pg.locator(".panel", has_text="해결되었나요?")).to_contain_text("23시간 59분 뒤 자동 완료")
+            pg.screenshot(path=str(out / "flow-confirm-due.png"), full_page=True)
+            # the deadline passes: completed by itself, and it can be opened again
+            desk = app_of(server).state.desk
+            desk.store.update("tickets", int(joined), confirm_due="2026-01-01T00:00:00+00:00")
+            desk.tick()
+            pg.reload()
+            expect(pg.get_by_text("자동 완료", exact=True)).to_be_visible()
+            pg.get_by_label("다시 여는 이유").fill("오후에 또 안 됩니다")
+            pg.get_by_role("button", name="다시 열기").click()
+            expect(pg.locator(".hero")).to_contain_text("진행 중")
+            # a guide draft from three solved, similar tickets
+            who = {u["login"]: u for u in desk.users()}
+            for login, title in (("minjun", "프린터 용지가 걸렸어요"), ("jiwoo", "프린터 용지 걸림"), ("haeun", "프린터에 용지가 걸려요")):
+                t = desk.create(who[login], title, "3층 프린터 용지가 걸려 출력이 안 됩니다", 1, 1)
+                desk.assign(t, who["junseo"]["id"], "admin", "시험")
+                desk.act(who["junseo"], t, "start")
+                desk.act(who["junseo"], t, "resolve", {"solution": "뒷면 덮개를 열어 용지를 뺍니다\n용지함을 다시 끼웁니다"})
+            become(pg, "admin")
+            pg.goto(base + "/#/guides")
+            pg.get_by_role("button", name="반복 문제 찾기").click()
+            expect(pg.locator(".proposal", has_text="자동 초안")).to_contain_text("비슷한 요청 3건")
+            pg.screenshot(path=str(out / "flow-guide-draft.png"), full_page=True)
+            # a second outage stays open for the size checks
+            pg.goto(base + "/#/control")
+            for n in range(2):
+                pg.get_by_role("button", name="시연 장애").click()
+                expect(box).to_have_count(1)
+                if n == 0:
+                    box.get_by_label("맡을 담당자").select_option(index=1)
+                    box.get_by_role("button", name="3건 묶기").click()
+                    expect(box).to_have_count(0)
+            open_iid = desk.store.one("select max(id) n from incidents")["n"]
             # leave one waiting proposal so every size below shows the queue
             become(pg, "tech")
             pg.goto(base + "/#/guides")
@@ -325,6 +399,7 @@ def main():
             pg.locator("form").get_by_label("해결 순서").fill("전원 케이블을 다시 꽂습니다\n입력 신호를 바꿔 봅니다")
             pg.get_by_role("button", name="승인 요청").click()
             expect(pg.locator(".proposal")).to_have_count(1)
+            become(pg, "admin")
         except Exception:
             pg.screenshot(path=str(out / "fail.png"), full_page=True)
             print("흐름 실패 화면:", out / "fail.png")
@@ -354,6 +429,11 @@ def main():
                         expect(pg.locator(".tabbar")).to_be_visible()
                     else:
                         expect(pg.locator(".tabs")).to_be_visible()
+                pg.goto(f"{base}/#/incident/{open_iid}")
+                pg.wait_for_timeout(300)
+                overflow(pg, f"{tag} incident")
+                words(pg, f"{tag} incident")
+                pg.screenshot(path=str(out / f"{tag}-incident.png"), full_page=True)
                 pg.goto(f"{base}/#/ticket/{qid}")
                 pg.wait_for_timeout(300)
                 overflow(pg, f"{tag} ticket")

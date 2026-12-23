@@ -10,6 +10,7 @@ import { Guides } from "./guides";
 import { Board, MyStats, Team } from "./tech";
 import { AllTickets, Control, Policy } from "./admin";
 import { TicketPage } from "./ticket";
+import { IncidentPage } from "./incidents";
 import { TeamChat } from "./chat";
 
 const MODES = {
@@ -117,7 +118,7 @@ export default function App() {
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
     home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], policy: ["admin"], all: ["admin"],
-    team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"],
+    team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"], incident: ["tech", "admin"],
   };
   const page = allowed[here]?.includes(me.role) ? here : mode.home;
 
@@ -132,9 +133,10 @@ export default function App() {
     case "control": body = <Control />; break;
     case "policy": body = <Policy />; break;
     case "all": body = <AllTickets />; break;
+    case "incident": body = <IncidentPage id={Number(route[1])} />; break;
     case "ticket": body = <TicketPage id={Number(route[1])} />; break;
   }
-  const label = page === "ticket" ? "요청 상세" : nav.find((n) => n.to === page)?.label || "";
+  const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : nav.find((n) => n.to === page)?.label || "";
   const ModeIcon = mode.icon;
 
   return (

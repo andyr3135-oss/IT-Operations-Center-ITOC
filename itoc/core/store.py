@@ -26,7 +26,14 @@ create table if not exists tickets(
   assigned_by text default 'none', ai text default '{}',
   created text not null, updated text not null, due text, started text, resolved text, closed text,
   solution text default '', rating integer, reopen_count integer default 0,
-  flags text default '[]');
+  flags text default '[]', incident_id integer, incident_skip integer not null default 0,
+  confirm_due text, hold_due text, sla_from text);
+create table if not exists incidents(
+  id integer primary key, title text not null, category text not null, status text not null, lead_id integer not null references users(id),
+  created text not null, created_by integer not null, started text, resolved text, solution text default '');
+create table if not exists incident_notes(
+  id integer primary key, incident_id integer not null references incidents(id), user_id integer, kind text not null,
+  text text default '', at text not null);
 create table if not exists events(
   id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
   at text not null, actor_id integer, kind text not null, text text default '', data text default '{}');
@@ -36,7 +43,7 @@ create table if not exists training(
 create table if not exists guides(
   id integer primary key, category text not null, title text not null, steps text not null,
   author_id integer, uses integer default 0, created text not null, ticket_id integer,
-  status text not null default 'approved', reviewer_id integer, reviewed text, review_note text default '');
+  status text not null default 'approved', reviewer_id integer, reviewed text, review_note text default '', sources text default '[]');
 create table if not exists attachments(
   id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
   user_id integer not null references users(id), name text not null, mime text not null,
@@ -59,9 +66,12 @@ create index if not exists attachments_ticket on attachments(ticket_id);
 # Columns added after the first release: existing databases get them on start.
 # Guides that were already public stay public.
 ADDED = {"guides": {"status": "text not null default 'approved'", "reviewer_id": "integer",
-                    "reviewed": "text", "review_note": "text default ''"}}
+                    "reviewed": "text", "review_note": "text default ''",
+                    "sources": "text default '[]'"},
+         "tickets": {"incident_id": "integer", "incident_skip": "integer not null default 0",
+                     "confirm_due": "text", "hold_due": "text", "sla_from": "text"}}
 
-JSON_COLS = {"skills", "ai", "flags", "data", "steps", "value"}
+JSON_COLS = {"skills", "ai", "flags", "data", "steps", "value", "sources"}
 
 
 class Store:
@@ -81,6 +91,7 @@ class Store:
                 for name, kind in cols.items():
                     if name not in have:
                         self.con.execute(f"alter table {table} add column {name} {kind}")
+            self.con.execute("create index if not exists tickets_incident on tickets(incident_id)")
         os.chmod(self.path, 0o600)
 
     @staticmethod

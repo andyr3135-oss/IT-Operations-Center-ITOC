@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bot, BrainCircuit, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { Bot, BrainCircuit, Siren, Timer as Clock, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
+import { Incident, IncidentCard, Suggestion } from "./incidents";
 import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno } from "./ui";
 
 export function Control() {
@@ -36,6 +37,9 @@ export function Control() {
           <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { count: 3 }), "시연용 요청 3건이 접수되었습니다.")}>
             <Sparkles size={14} aria-hidden="true" />시연 요청 3건
           </button>
+          <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { outage: true }), "같은 장애를 신고하는 시연 요청이 접수되었습니다.")}>
+            <Siren size={14} aria-hidden="true" />시연 장애
+          </button>
           <label className="switch">
             <input type="checkbox" checked={s.ai_enabled} aria-label="자동 배정"
               onChange={(e) => run(api.patch("/api/admin/settings", { ai_enabled: e.target.checked }), e.target.checked ? "자동 배정을 켰습니다." : "자동 배정을 멈췄습니다.")} />
@@ -54,6 +58,16 @@ export function Control() {
 
       <div className="split">
         <div className="stack">
+          {o.suggested.map((g: Json) => (
+            <Panel key={g.tickets[0].id} title="같은 장애로 보입니다" icon={<Siren size={18} aria-hidden="true" />} className="glow" actions={<span className="tag warn">{g.tickets.length}건</span>}>
+              <Suggestion g={g} techs={o.roster} run={run} />
+            </Panel>
+          ))}
+          {o.incidents.length > 0 && (
+            <Panel title="처리 중인 장애" icon={<Siren size={18} aria-hidden="true" />}>
+              <div className="quests">{o.incidents.map((i: Incident) => <IncidentCard key={i.id} i={i} />)}</div>
+            </Panel>
+          )}
           <Panel title="승인 대기열" icon={<TriangleAlert size={18} aria-hidden="true" />} className={o.review.length ? "glow" : ""}
             actions={<span className="tag warn">{o.review.length}</span>}>
             <div className="stack">
@@ -94,6 +108,7 @@ export function Control() {
                   ["승인 후 배정", acc.by.admin_approved || 0, "var(--primary)"],
                   ["관리자 지정", acc.by.admin || 0, "var(--warn)"],
                   ["담당자 직접", acc.by.self || 0, "var(--ok)"],
+                  ["장애 묶음", acc.by.incident || 0, "var(--signal)"],
                 ].map(([label, n, c]) => {
                   const total = Object.values(acc.by as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
                   return (
@@ -240,6 +255,26 @@ export function Policy() {
               </label>
             </div>
           </Panel>
+          <Panel title="자동 처리" icon={<Clock size={18} aria-hidden="true" />}>
+            <div className="stack rules">
+              {([
+                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료", "시간", 1, 336],
+                ["hold_hours", "보류 중 답이 없으면 자동 완료", "시간", 1, 720],
+                ["reopen_days", "완료 후 다시 열 수 있는 기간", "일", 0, 90],
+                ["incident_min", "같은 장애로 제안할 비슷한 요청", "건", 2, 20],
+                ["incident_minutes", "비슷한 요청을 모아 보는 시간", "분", 5, 1440],
+                ["draft_min", "가이드 초안을 만들 반복 횟수", "회", 2, 20],
+              ] as [string, string, string, number, number][]).map(([k, label, unit, min, max]) => (
+                <label key={k} className="row between small">{label}
+                  <span className="row"><input type="number" min={min} max={max} value={Number.isNaN(s[k]) ? "" : s[k]} onChange={(e) => setS({ ...s, [k]: e.target.valueAsNumber })} />{unit}</span>
+                </label>
+              ))}
+              <label className="switch small">
+                <input type="checkbox" checked={s.draft_auto} onChange={(e) => setS({ ...s, draft_auto: e.target.checked })} />
+                매주 반복 문제로 가이드 초안 만들기
+              </label>
+            </div>
+          </Panel>
           <Panel title="담당자 점수 가중치">
             <div className="stack">
               {Object.entries(meta.factors).map(([k, label]) => (
@@ -287,7 +322,7 @@ export function AllTickets() {
                   <td><Status q={q} /></td>
                   <td className="hide-sm small">{q.requester.name}</td>
                   <td className="small">{q.assignee?.name || <span className="faint">–</span>}</td>
-                  <td className="hide-sm small">{({ ai: "자동", admin: "관리자", admin_approved: "추천·승인", self: "직접", none: "–" } as Record<string, string>)[q.assigned_by] || q.assigned_by}</td>
+                  <td className="hide-sm small">{({ ai: "자동", admin: "관리자", admin_approved: "추천·승인", self: "직접", incident: "장애 묶음", none: "–" } as Record<string, string>)[q.assigned_by] || q.assigned_by}</td>
                   <td className="hide-sm"><Timer sla={q.sla} done={["resolved", "closed"].includes(q.status)} /></td>
                 </tr>
               ))}

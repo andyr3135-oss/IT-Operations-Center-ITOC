@@ -1,0 +1,114 @@
+"""Chores nobody should have to remember: unanswered tickets and guide drafts."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from datetime import timedelta
+
+from . import similar
+from .base import iso, parse
+
+LOOKBACK_DAYS = 90
+DRAFT_EVERY = timedelta(days=7)
+BATCH = 600          # newest solved tickets that are compared
+
+
+class Upkeep:
+    # -- waiting for the requester ------------------------------------------
+    # The deadline is written when the wait starts, so changing the policy
+    # never closes tickets that were promised more time.
+    def chase(self):
+        s = self.settings()
+        now = self.now()
+        for t in self.store.q("select * from tickets where status in ('resolved','on_hold')"):
+            done = t["status"] == "resolved"
+            col, hours = ("confirm_due", s["confirm_hours"]) if done else ("hold_due", s["hold_hours"])
+            due = parse(t[col])
+            if due is None:   # waiting since before this rule existed: full time from now
+                self.store.update("tickets", t["id"], **{col: iso(now + timedelta(hours=hours))})
+                continue
+            if now >= due:
+                self._auto_close(t, answered=done)
+            elif now >= due - timedelta(hours=hours) / 2 and "reminded" not in (t["flags"] or []):
+                left = max(1, round((due - now).total_seconds() / 3600))
+                self.store.update("tickets", t["id"], flags=sorted({*(t["flags"] or []), "reminded"}))
+                self.event(t["id"], None, "reminder", f"{'해결되었는지 확인해' if done else '담당자의 질문에 답해'} 주세요. "
+                                                     f"약 {left}시간 뒤 자동으로 완료됩니다.")
+
+    def _auto_close(self, t, answered):
+        now = iso(self.now())
+        flags = {*(t["flags"] or []), "auto_closed"} | (set() if answered else {"no_reply"})
+        self.store.update("tickets", t["id"], flags=sorted(flags))
+        if answered:
+            self.close(self.ticket(t["id"]), None, None, "기한 안에 확인이 없어 자동으로 완료했습니다.")
+        else:  # never solved: no credit, nothing learned from it
+            self.store.update("tickets", t["id"], status="closed", resolved=now, closed=now, updated=now, hold_due=None)
+            self.event(t["id"], None, "closed", "답이 없어 자동으로 완료했습니다. 필요하면 다시 열 수 있습니다.")
+
+    # -- guide drafts from repeated problems --------------------------------
+    @staticmethod
+    def solution_steps(text):
+        return [re.sub(r"[\x00-\x1f]", " ", s).strip()[:300] for s in text[:2000].splitlines() if s.strip()][:10]
+
+    def weekly_drafts(self):
+        if not self.settings()["draft_auto"]:
+            return
+        last = parse(self.store.setting("drafts_at"))
+        if last is None or self.now() - last >= DRAFT_EVERY:
+            self.make_drafts()
+
+    def find_drafts(self, user):
+        self.require(user, "admin")
+        n = self.make_drafts()
+        self.audit(user, None, "guide_drafts", str(n))
+        return {"created": n}
+
+    def make_drafts(self):
+        """Repeated, solved problems without a guide become proposals to approve."""
+        with self.lock:
+            self.store.put_setting("drafts_at", iso(self.now()))
+            need = self.settings()["draft_min"]
+            guides = self.store.q("select * from guides")   # rejected and taken down count too: do not nag
+            used = {i for g in guides for i in (g["sources"] or [])} | {g["ticket_id"] for g in guides if g["ticket_id"]}
+            known = [similar.vector(x) for g in guides for x in (g["title"], g["title"] + " " + " ".join(g["steps"]))]
+            since = iso(self.now() - timedelta(days=LOOKBACK_DAYS))
+            rows, seen, made = [], set(), 0
+            for t in self.store.q("select * from tickets where status in ('resolved','closed') and solution!='' "
+                                  "and resolved>=? order by id desc limit ?", (since, BATCH)):
+                if t["incident_id"] and t["incident_id"] in seen:
+                    continue   # one outage is one occurrence, however many reported it
+                seen.add(t["incident_id"])
+                rows.append({**t, "text": f"{t['title']} {t['body']}"})
+            for g in similar.groups(rows, need):
+                if used & {t["id"] for t in g}:
+                    continue
+                mine = [similar.vector(x) for t in g for x in (t["title"], t["text"])]
+                if any(similar.score(a, b) >= similar.COVERED for a in mine for b in known):
+                    continue
+                steps = self._draft_steps(g)
+                if not steps:
+                    continue
+                self.store.insert("guides", category=similar.common(t["category"] for t in g), title=g[0]["title"][:80], steps=steps,
+                                  author_id=None, created=iso(self.now()), status="pending", sources=sorted(t["id"] for t in g))
+                made += 1
+            if made:
+                self.chat_system(f"반복되는 문제로 해결 가이드 초안 {made}건을 만들었습니다. 관리자 확인이 필요합니다.")
+            return made
+
+    @staticmethod
+    def _draft_steps(group):
+        """Lines from the solutions, the most repeated first. Causes are left out."""
+        lines, order = Counter(), {}
+        for t in group:
+            mine = set()
+            for raw in Upkeep.solution_steps(t["solution"]):
+                line = re.sub(r"^(조치|해결|방법)\s*[::]\s*|^[-*•]\s*|^\d+[.)]\s*", "", raw).strip()
+                if len(line) < 4 or re.match(r"원인\s*[::]", line):
+                    continue
+                key = next((k for k in order if similar.score(similar.vector(k), similar.vector(line)) >= 0.75), line)
+                if key not in mine:
+                    mine.add(key)
+                    lines[key] += 1
+                    order.setdefault(key, len(order))
+        keep = sorted(order, key=lambda k: (-lines[k], order[k]))[:6]
+        return sorted(keep, key=order.get)

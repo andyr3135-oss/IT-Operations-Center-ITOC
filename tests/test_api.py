@@ -36,6 +36,26 @@ class Api(unittest.TestCase):
         r = self.c.post("/api/session/persona", json={"user_id": 1}, headers={**H, "Origin": "http://evil.example"})
         self.assertEqual(r.status_code, 403)
 
+    def test_incident_and_draft_roles(self):
+        self.enter()
+        self.as_("gm")
+        ids = self.c.post("/api/admin/simulate", json={"outage": True}, headers=H).json()["created"]
+        lead = next(u["id"] for u in self.app.state.desk.users("tech"))
+        body = {"ticket_ids": ids, "title": "메일 장애", "lead_id": lead}
+        self.assertEqual(len(self.c.get("/api/admin/overview").json()["suggested"]), 1)
+        self.as_("minjun")
+        for url in ("/api/incidents", "/api/incidents/rule-out", "/api/guides/drafts"):
+            self.assertEqual(self.c.post(url, json=body, headers=H).status_code, 403, url)
+        self.assertEqual(self.c.get("/api/incidents").status_code, 403)
+        self.as_("gm")
+        self.assertEqual(self.c.post("/api/incidents", json=body).status_code, 403)  # no CSRF header
+        iid = self.c.post("/api/incidents", json=body, headers=H).json()["id"]
+        self.assertEqual(self.c.get("/api/admin/overview").json()["incidents"][0]["count"], 3)
+        self.assertEqual(self.c.post("/api/guides/drafts", headers=H).json(), {"created": 0})
+        self.as_("minjun")
+        self.assertEqual(self.c.get(f"/api/incidents/{iid}").status_code, 403)
+        self.assertEqual(self.c.post(f"/api/incidents/{iid}/action", json={"action": "undo"}, headers=H).status_code, 403)
+
     def test_guide_approval_roles(self):
         self.enter()
         body = {"category": "network", "title": "VPN 재접속", "steps": ["앱을 껐다 켭니다"]}

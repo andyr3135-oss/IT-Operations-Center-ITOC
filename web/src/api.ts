@@ -53,6 +53,7 @@ export interface Ticket {
   started?: string; resolved?: string; closed?: string; rating?: number; assigned_by: string; photos: number;
   reopen_count: number; flags: string[]; requester: Person; assignee: Person | null; sla: Sla | null; ai: Json;
   body?: string; solution?: string; events?: Json[]; guides?: Json[]; attachments?: Photo[];
+  incident?: { id: number; title: string; open: boolean } | null; answer_due?: string | null; can_reopen?: boolean;
 }
 export interface Meta {
   categories: Record<string, string>; ranks: Record<string, string>; codes: Record<string, string>; hints: Record<string, string>;

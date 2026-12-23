@@ -143,3 +143,17 @@ def simulate(desk: Desk, user, n: int = 3, rng=None) -> list[int]:
     for title, body, urg, aff in rng.sample(SIMULATE, min(n, len(SIMULATE))):
         out.append(desk.create(rng.choice(staff), title, body, urg, aff))
     return out
+
+
+OUTAGE = [
+    ("메일이 안 보내져요", "아웃룩에서 메일 전송이 실패합니다. 외부 메일도 안 나갑니다."),
+    ("메일 전송이 안 됩니다", "아웃룩 메일을 보내면 실패했다고 나옵니다."),
+    ("아웃룩 메일 전송 오류", "메일이 보낼 편지함에 멈춰 있고 전송이 안 됩니다."),
+]
+
+
+def simulate_outage(desk: Desk, user) -> list[int]:
+    """Admin demo: three people report the same outage."""
+    desk.require(user, "admin")
+    staff = desk.users("employee")
+    return [desk.create(staff[i % len(staff)], title, body, 2, 1) for i, (title, body) in enumerate(OUTAGE)]
