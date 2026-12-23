@@ -331,6 +331,29 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def holiday_remove(request: Request, day: str):
         return desk.remove_holiday(me(request), day)
 
+    # -- on-call duty --------------------------------------------------------
+    @app.get("/api/duty")
+    def duty(request: Request):
+        return desk.duty_plan(me(request))
+
+    @app.get("/api/duty/mine")
+    def duty_mine(request: Request):
+        return desk.my_duty(me(request))
+
+    @app.post("/api/duty")
+    async def duty_set(request: Request):
+        u, b = me(request), await request.json()
+        return desk.set_duty(u, b.get("day"), b.get("user_id"))
+
+    @app.post("/api/duty/fill")
+    async def duty_fill(request: Request):
+        u, b = me(request), await request.json()
+        return desk.fill_duty(u, b.get("user_ids"))
+
+    @app.post("/api/duty/clear")
+    def duty_clear(request: Request):
+        return desk.clear_duty(me(request))
+
     # -- alerts outside the app (admin) -------------------------------------
     @app.get("/api/notify")
     def notify(request: Request):

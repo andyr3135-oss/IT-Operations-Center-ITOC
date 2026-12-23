@@ -70,6 +70,23 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.get("/api/holidays").json()["items"], [{"day": day, "name": "창립기념일"}])
         self.assertEqual(self.c.post(f"/api/holidays/{day}/remove", headers=H).json()["items"], [])
 
+    def test_duty_roles(self):
+        self.enter()
+        yuna = next(u["id"] for u in self.app.state.desk.users() if u["login"] == "yuna")
+        for login, mine in (("minjun", 403), ("yuna", 200)):
+            self.as_(login)
+            self.assertEqual(self.c.get("/api/duty/mine").status_code, mine)
+            self.assertEqual(self.c.get("/api/duty").status_code, 403)
+            for url in ("/api/duty", "/api/duty/fill", "/api/duty/clear"):
+                self.assertEqual(self.c.post(url, json={"user_ids": [yuna]}, headers=H).status_code, 403, url)
+        self.as_("gm")
+        self.assertEqual(self.c.post("/api/duty/fill", json={"user_ids": [yuna]}).status_code, 403)  # no CSRF header
+        r = self.c.post("/api/duty/fill", json={"user_ids": [yuna]}, headers=H).json()
+        self.assertEqual(r["filled"], 28)
+        self.assertNotIn("phone", r["techs"][0])
+        day = r["items"][3]["day"]
+        self.assertIsNone(self.c.post("/api/duty", json={"day": day, "user_id": None}, headers=H).json()["items"][3]["user_id"])
+
     def test_guide_approval_roles(self):
         self.enter()
         body = {"category": "network", "title": "VPN 재접속", "steps": ["앱을 껐다 켭니다"]}

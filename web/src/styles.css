@@ -536,3 +536,18 @@ tr:has(.rowlink) { position: relative; }
   .hero > .prio { justify-self: start; font-size: 14px; padding: 3px 10px; }
   th, td { padding: 10px 8px; } th:first-child, td:first-child { padding-left: 14px; } th:last-child, td:last-child { padding-right: 14px; }
 }
+/* duty plan: a calendar on wide screens, a list on small ones */
+.duty { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.duty li { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); min-width: 0; }
+.duty li.off { background: var(--sunk); }
+.duty li.none { border-style: dashed; border-color: var(--line2); }
+.duty li.today { border: 2px solid var(--text); }
+.duty .when { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; font-size: 14px; }
+.duty .off .tag { background: var(--surface); }
+.duty select { width: 100%; min-width: 0; }
+.chip-check.plain { padding-left: 12px; }
+a.tag { text-decoration: none; }
+@media (max-width: 1000px) {
+  .duty { grid-template-columns: minmax(0, 1fr); }
+  .duty li { grid-column-start: auto !important; grid-template-columns: minmax(0, 1fr) minmax(130px, 45%); align-items: center; padding: 8px 10px; }
+}

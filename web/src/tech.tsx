@@ -13,6 +13,7 @@ export function Board() {
   const [mine, , e1] = useLoad<{ items: Ticket[] }>("tech-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
   const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", () => api.get("/api/tickets?scope=board"), [app.tick]);
   const [inc] = useLoad<{ items: Incident[] }>("tech-incidents", () => api.get("/api/incidents"), [app.tick]);
+  const [duty] = useLoad<{ today: boolean; next: string | null }>("my-duty", () => api.get("/api/duty/mine"), [app.tick]);
   const [filter, setFilter] = useState("all");
   const [wide] = useState(() => matchMedia("(min-width: 1181px)").matches); // the side column has room for the team list
   if (!mine || !board) return <Loading err={e1 || e2} />;
@@ -26,7 +27,11 @@ export function Board() {
     <>
       <div className="pagehead">
         <h1>업무 보드<span className="count">{load}/{me.max_load}</span></h1>
-        <Load open={load} max={me.max_load || 0} />
+        <div className="row">
+          {duty?.today ? <span className="tag warn">오늘 당직</span>
+            : duty?.next && <span className="tag">다음 당직 {new Date(`${duty.next}T00:00:00`).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })}</span>}
+          <Load open={load} max={me.max_load || 0} />
+        </div>
       </div>
       <div className="split">
         <div className="stack">

@@ -20,6 +20,7 @@ from .base import OPEN, Denied, Invalid, add_work_hours, is_working, iso, next_w
 from .incidents import Incidents
 from .store import Store
 from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
+from .duty import Duty
 from .upkeep import Upkeep
 
 STATUSES = {
@@ -80,7 +81,7 @@ PRIORITY_ORDER = "case rank when 'S' then 0 when 'A' then 1 when 'B' then 2 else
 SHOW_MAX = 50   # queue cards on the overview; the counts still cover everything
 
 
-class Desk(Incidents, Upkeep):
+class Desk(Incidents, Upkeep, Duty):
     def __init__(self, store: Store, clock=None):
         self.store = store
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -557,31 +558,42 @@ class Desk(Incidents, Upkeep):
         # approval. "Always approve P1", "manual" and the off switch still hold.
         urgent = t["rank"] == assign.URGENT
         unsure = cls["confidence"] < s["threshold"] and t["category"] == cls["category"]
+        duty = self.on_duty() if urgent else None
         full = {u["id"] for u in stats if u["open"] >= u["max_load"]}
         if not s["ai_enabled"]:
             decision, why = "paused", "관리자가 자동 배정을 중지했습니다."
         elif policy == "manual":
             decision, why = "manual", f"{CATEGORIES[t['category']]}는 관리자가 직접 배정하도록 정해져 있습니다."
+        elif t["rank"] in s["review_ranks"]:
+            decision, why = "review", f"{CODES[t['rank']]}은 관리자 승인 후 배정합니다."
+        elif duty:
+            decision, why = "auto", f"업무 시간 밖의 긴급 요청이라 당직자 {duty['name']}님에게 바로 배정했습니다."
         elif unsure and not urgent:
             decision, why = "review", f"분야 판단 확신도 {cls['confidence']:.0%}가 기준 {s['threshold']:.0%}보다 낮습니다."
         elif top is None:
             decision, why = "review", "지금 배정할 수 있는 담당자가 없습니다(근무·처리량·숙련·분야)."
-        elif (policy == "review" and not urgent) or t["rank"] in s["review_ranks"]:
-            decision, why = "review", ("이 분야는 관리자 승인 후 배정합니다." if policy == "review" and not urgent else f"{CODES[t['rank']]}은 관리자 승인 후 배정합니다.")
+        elif policy == "review" and not urgent:
+            decision, why = "review", "이 분야는 관리자 승인 후 배정합니다."
         elif urgent and (unsure or policy == "review" or top.user_id in full):
             decision, why = "auto", "긴급 요청이라 기다리지 않고 바로 배정했습니다."
         else:
             decision, why = "auto", "정책에 따라 점수가 가장 높은 담당자에게 자동 배정했습니다."
-        summary = (f"{top.name} · {', '.join(top.reasons[:2])}" if top else "추천 담당자 없음")
+        if duty and decision == "auto":
+            pick, name, note = duty["id"], duty["name"], "당직 배정 · 업무 시간 밖 긴급 요청"
+        elif top:
+            pick, name, note = top.user_id, top.name, f"자동 배정 · {', '.join(top.reasons[:3])}"
+        else:
+            pick = None
+        summary = ("추천 담당자 없음" if not pick else f"{name} · 당직" if duty and decision == "auto" else f"{top.name} · {', '.join(top.reasons[:2])}")
         ai = {**(t["ai"] or {}), "classification": cls, "candidates": [c.as_dict() for c in cands[:5]],
-              "suggested": top.user_id if top else None, "decision": decision, "why": why, "policy": policy,
+              "suggested": pick, "decision": decision, "why": why, "policy": policy,
               "weights": s["weights"], "at": iso(self.now()), "trigger": reason,
               "summary": summary if decision == "auto" else why, "model": self.model_info()}
         self.store.update("tickets", tid, ai=ai, updated=iso(self.now()))
-        self.event(tid, None, "ai", why, decision=decision, suggested=top.user_id if top else None,
+        self.event(tid, None, "ai", why, decision=decision, suggested=pick,
                    confidence=cls["confidence"])
         if decision == "auto":
-            self.assign(tid, top.user_id, "ai", f"자동 배정 · {', '.join(top.reasons[:3])}")
+            self.assign(tid, pick, "ai", note)
         return decision
 
     def assign(self, tid, tech_id, by, reason, actor=None):
@@ -720,15 +732,17 @@ class Desk(Incidents, Upkeep):
 
     def hand_off(self, uid):
         """Tickets not yet started by someone who went off shift go back to the AI."""
+        duty = self.on_duty()
         for i in self.store.q("select * from incidents where status='open' and lead_id=?", (uid,)):
             m = self._members(i["id"], open_only=True)
             self.chat_system(f"장애 ‘{i['title']}’의 담당자가 근무를 마쳤습니다. 관리자가 담당자를 바꿔 주세요.", m[0]["id"] if m else None)
         for t in self.store.q("select * from tickets where assignee_id=? and status='assigned'", (uid,)):
-            if self.in_open_incident(t):
+            if self.in_open_incident(t) or (t["rank"] == assign.URGENT and duty and duty["id"] == uid):
                 continue
             self.event(t["id"], None, "handoff", "담당자가 근무를 마쳐 다시 배정합니다.")
             self.store.update("tickets", t["id"], assignee_id=None, status="new", assigned_by="none")
-            self.dispatch(t["id"], "off_shift")
+            if self.dispatch(t["id"], "off_shift") == "auto" and duty and t["rank"] == assign.URGENT:
+                self.alert("urgent", t["id"])
 
     # -- quest actions ------------------------------------------------------
     def act(self, user, tid, action, data=None):
@@ -1015,6 +1029,6 @@ class Desk(Incidents, Upkeep):
             "accuracy": {"ai_assigned": ai_assigned, "overrides": overrides, "corrections": corrections,
                          "kept": round(1 - overrides / ai_assigned, 3) if ai_assigned else None,
                          "by": dict(assigned_by)},
-            "roster": roster, "settings": self.settings(), "model": self.model_info(),
+            "duty": self.public(self.duty_today()), "roster": roster, "settings": self.settings(), "model": self.model_info(),
             "risk": [self.view(t, user, people=people) for t in risky[:SHOW_MAX]],
         }

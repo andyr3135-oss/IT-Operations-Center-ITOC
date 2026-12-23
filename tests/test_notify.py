@@ -48,6 +48,16 @@ class Alerts(unittest.TestCase):
             self.n.flush(c)
         return [b["text"] for u, b, _ in self.sent if u == SLACK], [b["messages"][0] for u, b, _ in self.sent if u != SLACK]
 
+    def test_night_duty_gets_the_text(self):
+        self.connect(self.gm, self.tech, self.yuna)
+        self.d.set_duty(self.gm, "2026-12-03", self.yuna["id"])
+        self.clock.t = self.at(3, 23)
+        self.flush()
+        self.urgent()
+        chat, sms = self.flush()
+        self.assertIn(f"담당 {self.yuna['name']}", chat[0])
+        self.assertEqual({m["to"] for m in sms}, {"01000000000", "01000000002"})   # the admin and the person on duty
+
     def urgent(self):
         return self.d.create(self.emp, "전사 VPN 장애로 전원 접속 불가", "모든 사람이 업무를 못 합니다", 3, 200)
 

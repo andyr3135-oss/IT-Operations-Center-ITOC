@@ -52,6 +52,7 @@ create table if not exists audit(
   id integer primary key, user_id integer, ticket_id integer, action text not null,
   detail text default '', at text not null);
 create table if not exists holidays(day text primary key, name text not null, by_user integer, at text not null);
+create table if not exists duty(day text primary key, user_id integer not null references users(id), by_user integer, at text not null);
 create table if not exists outbox(
   id integer primary key, channel text not null, kind text not null, text text not null, ticket_id integer, user_id integer,
   created text not null, after text not null, status text not null, tries integer not null default 0, error text not null default '', sent text);

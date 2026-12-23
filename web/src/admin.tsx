@@ -80,7 +80,7 @@ export function Control() {
           )}
         </div>
         <div className="stack">
-          <Roster roster={o.roster} run={run} />
+          <Roster roster={o.roster} duty={o.duty} run={run} />
         </div>
       </div>
     </>
@@ -117,9 +117,10 @@ function ReviewItem({ q, run }: { q: Json; run: (p: Promise<Json>, m: string) =>
   );
 }
 
-function Roster({ roster, run }: { roster: Json[]; run: (p: Promise<Json>, m: string) => void }) {
+function Roster({ roster, duty, run }: { roster: Json[]; duty: Json | null; run: (p: Promise<Json>, m: string) => void }) {
   return (
-    <Panel title="담당자 근무" icon={<Users size={18} aria-hidden="true" />}>
+    <Panel title="담당자 근무" icon={<Users size={18} aria-hidden="true" />}
+      actions={<a className={`tag ${duty ? "" : "warn"}`} href="#/settings/duty">{duty ? `오늘 당직 ${duty.name}` : "오늘 당직 없음"}</a>}>
       <div className="stack tight">
         {roster.map((t) => (
           <div className={`roster${t.on_shift ? "" : " off"}`} key={t.id}>

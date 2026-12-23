@@ -29,7 +29,7 @@ THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
     "tech": ["board", "stats", "guides"],
-    "admin": ["control", "all", "team", "guides", "settings/assign", "settings/auto", "settings/holidays", "settings/alerts"],
+    "admin": ["control", "all", "team", "guides", "settings/assign", "settings/auto", "settings/holidays", "settings/duty", "settings/alerts"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -429,6 +429,21 @@ def main():
             expect(box2.locator(".member")).to_have_count(2)
             box2.locator(".member button").first.click()
             expect(box2.locator(".member")).to_have_count(1)
+            # duty plan: pick one day, fill the rest; it shows on the start page and on the technician's board
+            pg.get_by_role("navigation", name="설정 메뉴").get_by_role("link", name="당직").click()
+            first = pg.locator(".duty li").first
+            first.locator("select").select_option(label="강태호")
+            expect(pg.locator(".toast", has_text="당직을 강태호님으로")).to_be_visible()
+            pg.get_by_role("button", name="빈 날 채우기").click()
+            expect(pg.locator(".toast", has_text="빈 날 27일을 채웠습니다")).to_be_visible()
+            expect(pg.get_by_text("모두 정함")).to_be_visible()
+            expect(first.locator("select option:checked")).to_have_text("강태호")
+            pg.screenshot(path=str(out / "flow-duty.png"), full_page=True)
+            pg.goto(base + "/#/control")
+            expect(pg.get_by_role("link", name="오늘 당직 강태호")).to_be_visible()
+            become(pg, "tech")
+            expect(pg.get_by_text("오늘 당직")).to_be_visible()
+            become(pg, "admin")
             # Friday 22:00: only P1 keeps running (a past date, so the watcher closes nothing)
             real = desk.clock
             desk.clock = lambda: datetime.fromisoformat("2026-12-04T22:00:00+09:00")
