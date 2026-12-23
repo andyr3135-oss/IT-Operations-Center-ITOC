@@ -15,12 +15,14 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from itoc.core import seed as seeding
 from itoc.core.desk import MAX_PHOTO, MAX_PHOTOS, POLICIES, STATUSES, Denied, Desk, Invalid
 from itoc.core.assign import DEFAULT_WEIGHTS, FACTOR_LABELS
 from itoc.core.career import MIN_STAGE
+from itoc.core.notify import Notifier
 from itoc.core.store import Store
 from itoc.core.base import WORK_END, WORK_START
 from itoc.core.triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
@@ -40,10 +42,11 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     store = Store(data / "itoc.sqlite3")
     desk = Desk(store, clock)
     seeding.seed(desk)
+    notifier = desk.notifier = Notifier(desk, data / "notify.json")
     token = token or secrets.token_urlsafe(24)
     sessions: dict[str, dict] = {}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.desk, app.state.token, app.state.sessions = desk, token, sessions
+    app.state.desk, app.state.token, app.state.sessions, app.state.notifier = desk, token, sessions, notifier
 
     # -- guard --------------------------------------------------------------
     @app.middleware("http")
@@ -328,6 +331,31 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def holiday_remove(request: Request, day: str):
         return desk.remove_holiday(me(request), day)
 
+    # -- alerts outside the app (admin) -------------------------------------
+    @app.get("/api/notify")
+    def notify(request: Request):
+        return notifier.view(me(request))
+
+    @app.post("/api/notify/messenger")
+    async def notify_messenger(request: Request):
+        u, b = me(request), await request.json()
+        return notifier.set_messenger(u, b.get("url"))
+
+    @app.post("/api/notify/sms")
+    async def notify_sms(request: Request):
+        u, b = me(request), await request.json()
+        return notifier.set_sms(u, b.get("key"), b.get("secret"), b.get("sender"))
+
+    @app.post("/api/notify/phone")
+    async def notify_phone(request: Request):
+        u, b = me(request), await request.json()
+        return notifier.set_phone(u, b.get("user_id"), b.get("phone"))
+
+    @app.post("/api/notify/test")
+    async def notify_test(request: Request):
+        u, b = me(request), await request.json()
+        return await run_in_threadpool(notifier.test, u, b.get("channel"), b.get("user_id"))
+
     @app.post("/api/admin/simulate")
     async def simulate(request: Request):
         u, b = me(request), await request.json()
@@ -354,6 +382,8 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     if ticker:
+        notifier.start()
+
         def loop():
             stop = threading.Event()
             app.state.stop = stop

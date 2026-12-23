@@ -54,6 +54,7 @@ class Incidents:
             ids = [t["id"] for t in g["tickets"]]
             if tid in ids and len(ids) == need:
                 self.chat_system(f"비슷한 요청 {need}건이 몰렸습니다. 같은 장애인지 확인해 주세요.", tid)
+                self.alert("outage", tid)
 
     def matching_incident(self, text):
         """The open incident a new report seems to belong to."""

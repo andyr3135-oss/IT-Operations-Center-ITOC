@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, BrainCircuit, CalendarOff, Plus, X, Siren, Timer as Clock, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { BellRing, Bot, BrainCircuit, CalendarOff, Plus, X, Siren, Timer as Clock, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard, Suggestion } from "./incidents";
 import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno } from "./ui";
@@ -48,6 +48,10 @@ export function Control() {
         </div>
       </section>
 
+      {o.notify && (o.notify.failed > 0 || !o.notify.ready) && (
+        <a className="callout warn notify-warn" href="#/notify"><BellRing size={16} aria-hidden="true" />
+          <b>{o.notify.failed > 0 ? `보내지 못한 알림 ${o.notify.failed}건` : "긴급 알림을 받을 메신저나 문자가 연결되지 않았습니다"}</b></a>
+      )}
       <div className="stats">
         <div className="stat stat-c"><small>처리 중 요청</small><b>{o.counts.open}</b></div>
         <div className="stat stat-warn"><small>승인 대기</small><b>{o.counts.review}</b></div>
@@ -208,6 +212,7 @@ export function Policy() {
       <div className="pagehead">
         <h1>배정 정책</h1>
         <div className="row">
+          <a className="btn" href="#/notify"><BellRing size={16} aria-hidden="true" />알림</a>
           <button className="btn" disabled={!dirty} onClick={() => setS(structuredClone(o.settings))}>되돌리기</button>
           <button className="btn primary" disabled={!dirty} onClick={save}>저장</button>
         </div>

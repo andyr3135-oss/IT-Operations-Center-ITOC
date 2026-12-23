@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,7 @@ DEFAULT_SETTINGS = {
     "incident_minutes": 60,                  # ... within this time
     "draft_auto": True,                      # weekly guide drafts from repeated problems
     "draft_min": 3,
+    "sms_requester": True,                   # text the requester when an answer is needed
 }
 LIMITS = {"confirm_days": (1, 10, "해결 확인 기한"), "hold_days": (1, 20, "보류 답변 기한"), "reopen_days": (0, 90, "다시 열기 기간"),
           "incident_min": (2, 20, "장애 제안 건수"), "incident_minutes": (5, 1440, "장애 제안 시간"), "draft_min": (2, 20, "가이드 초안 건수")}
@@ -85,6 +87,7 @@ class Desk(Incidents, Upkeep):
         self.lock = threading.RLock()
         self._model = None
         self._off = None
+        self.notifier = None      # set by the web app once the demo data is in
         for k, v in DEFAULT_SETTINGS.items():
             if store.setting(k) is None:
                 store.put_setting(k, v)
@@ -92,6 +95,18 @@ class Desk(Incidents, Upkeep):
 
     def now(self) -> datetime:
         return self.clock()
+
+    def alert(self, kind, tid):
+        """Tell people outside the app. Demo tickets stay inside, and a problem
+        here must never stop the work on the ticket."""
+        if self.notifier is None:
+            return
+        try:
+            t = self.ticket(tid)
+            if "demo" not in (t["flags"] or []):
+                self.notifier.alert(kind, t)
+        except Exception as e:
+            print(f"ITOC: 알림 준비 오류 {type(e).__name__}", file=sys.stderr)
 
     # -- settings & model ---------------------------------------------------
     def settings(self) -> dict:
@@ -488,7 +503,7 @@ class Desk(Incidents, Upkeep):
                 "guides": self.guides(c.category, text, 3),
                 "clear": c.confidence >= 0.6 and len(body) >= 15}
 
-    def create(self, user, title, body, urgency=1, affected=1, incident_id=None):
+    def create(self, user, title, body, urgency=1, affected=1, incident_id=None, demo=False):
         if user["role"] != "employee":
             raise Denied("요청은 사원 화면에서 접수합니다.")
         title, body = self.check_text(title, body)
@@ -506,7 +521,7 @@ class Desk(Incidents, Upkeep):
                 joined = self.matching_incident(f"{title} {body}")
                 if not joined or joined["id"] != incident_id:
                     raise Invalid("그 장애는 끝났거나 내용이 다릅니다. ‘접수하기’로 접수해 주세요.")
-            tid = self._new_ticket(user, title, body, urgency, affected, p, now)
+            tid = self._new_ticket(user, title, body, urgency, affected, p, now, demo)
             if joined:
                 ai = {**self.ticket(tid)["ai"], "decision": "incident", "summary": f"‘{joined['title']}’ 장애와 함께 처리합니다."}
                 self.store.update("tickets", tid, ai=ai)
@@ -515,14 +530,15 @@ class Desk(Incidents, Upkeep):
         self.dispatch(tid)
         if p["rank"] == "S":
             self.chat_system("P1 긴급 요청이 접수되었습니다.", tid)
+            self.alert("urgent", tid)
         self._hint(tid)
         return tid
 
-    def _new_ticket(self, user, title, body, urgency, affected, p, now):
+    def _new_ticket(self, user, title, body, urgency, affected, p, now, demo=False):
         tid = self.store.insert(
             "tickets", title=title, body=body, category=p["classification"]["category"], rank=p["rank"], status="new",
             urgency=urgency, affected=affected, requester_id=user["id"], created=iso(now), updated=iso(now),
-            due=self.target(p["rank"], now),
+            due=self.target(p["rank"], now), flags=["demo"] if demo else [],
             ai={"classification": p["classification"], "rank_reasons": p["rank_reasons"]})
         self.event(tid, user["id"], "created", "요청을 접수했습니다.")
         return tid
@@ -618,6 +634,8 @@ class Desk(Incidents, Upkeep):
             self.learn(t["title"] + " " + t["body"], category, "correction", tid, weight=3)
         if t["status"] == "new":
             self.dispatch(tid, "reclassified")
+        if rank == "S" and t["rank"] != "S" and t["status"] in OPEN:
+            self.alert("urgent", tid)
 
     def redispatch(self, user, tid):
         self.require(user, "admin")
@@ -657,8 +675,9 @@ class Desk(Incidents, Upkeep):
                 if isinstance(n, bool) or not isinstance(n, int) or not low <= n <= high:
                     raise Invalid(f"{label}은(는) {low}~{high} 사이의 정수입니다.")
                 changed[k] = n
-        if "draft_auto" in patch:
-            changed["draft_auto"] = bool(patch["draft_auto"])
+        for k in ("draft_auto", "sms_requester"):
+            if k in patch:
+                changed[k] = bool(patch[k])
         if "reassign_off_shift" in patch:
             changed["reassign_off_shift"] = bool(patch["reassign_off_shift"])
         for k, v in changed.items():
@@ -714,6 +733,7 @@ class Desk(Incidents, Upkeep):
         self.store.update("tickets", t["id"], status="resolved", resolved=iso(now), solution=sol, updated=iso(now),
                           confirm_due=due, hold_due=None, flags=self._without(t, "reminded"))
         self.event(t["id"], user["id"], "resolved", sol)
+        self.alert("solved", t["id"])
 
     @staticmethod
     def _without(t, *names):
@@ -758,6 +778,7 @@ class Desk(Incidents, Upkeep):
             self.store.update("tickets", tid, status="on_hold", updated=now, flags=self._without(t, "reminded"),
                               hold_due=self.answer_by("hold_days"))
             self.event(tid, user["id"], "hold", note[:500])
+            self.alert("question", tid)
         elif action == "resolve":
             if not mine or t["status"] not in ("in_progress", "on_hold"):
                 raise Invalid("진행 중인 담당자만 해결할 수 있습니다.")
@@ -948,6 +969,7 @@ class Desk(Incidents, Upkeep):
                 new.add("breach")
                 self.event(t["id"], None, "sla_breach", "목표 시간을 넘겼습니다. 관리자에게 알립니다.")
                 self.chat_system("목표 시간을 넘긴 요청입니다.", t["id"])
+                self.alert("breach", t["id"])
             if new:
                 self.store.update("tickets", t["id"], flags=sorted(flags | new))
 
@@ -973,6 +995,7 @@ class Desk(Incidents, Upkeep):
         for s in self.tech_stats():
             roster.append({**self.public(people[s["id"]]), "open": s["open"], "today": s["today"]})
         return {
+            "notify": self.notifier.health() if self.notifier else None,
             "incidents": self.incidents(user), "suggested": self.incident_suggestions(),
             "counts": {"open": len(open_rows), "review": n_review,
                        "risk": len(risky),

@@ -106,7 +106,7 @@ def seed(desk: Desk) -> None:
             store.insert("guides", category=cat, title=title, steps=steps, author_id=ids["junseo"], created=iso(clock()))
         for ago, who, title, body, urg, aff, flow in HISTORY:
             clock.offset = timedelta(minutes=ago)
-            tid = desk.create(desk.user(ids[who]), title, body, urg, aff)
+            tid = desk.create(desk.user(ids[who]), title, body, urg, aff, demo=True)
             t = desk.ticket(tid)
             if not t["assignee_id"]:
                 tech = (t["ai"] or {}).get("suggested") or ids["junseo"]
@@ -123,7 +123,7 @@ def seed(desk: Desk) -> None:
                     desk.act(desk.user(t["assignee_id"]), tid, act)
         for ago, who, title, body, urg, aff in OPEN_NOW:
             clock.offset = timedelta(minutes=ago)
-            desk.create(desk.user(ids[who]), title, body, urg, aff)
+            desk.create(desk.user(ids[who]), title, body, urg, aff, demo=True)
         # A little team talk so the room is not empty in the demo.
         p1 = store.one("select id from tickets where rank='S' order by id desc limit 1")
         for ago, who, body, share in CHAT:
@@ -141,7 +141,7 @@ def simulate(desk: Desk, user, n: int = 3, rng=None) -> list[int]:
     staff = desk.users("employee")
     out = []
     for title, body, urg, aff in rng.sample(SIMULATE, min(n, len(SIMULATE))):
-        out.append(desk.create(rng.choice(staff), title, body, urg, aff))
+        out.append(desk.create(rng.choice(staff), title, body, urg, aff, demo=True))
     return out
 
 
@@ -156,4 +156,4 @@ def simulate_outage(desk: Desk, user) -> list[int]:
     """Admin demo: three people report the same outage."""
     desk.require(user, "admin")
     staff = desk.users("employee")
-    return [desk.create(staff[i % len(staff)], title, body, 2, 1) for i, (title, body) in enumerate(OUTAGE)]
+    return [desk.create(staff[i % len(staff)], title, body, 2, 1, demo=True) for i, (title, body) in enumerate(OUTAGE)]

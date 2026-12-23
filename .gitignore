@@ -5,3 +5,4 @@ web/node_modules/
 data/
 .itoc-test*/
 *.sqlite3*
+notify.json*

@@ -29,7 +29,7 @@ THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
     "tech": ["board", "stats", "guides"],
-    "admin": ["control", "policy", "all", "team", "guides"],
+    "admin": ["control", "notify", "policy", "all", "team", "guides"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -127,6 +127,12 @@ def main():
             wide = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             if wide > 1:
                 problems.append(f"{tag}: 가로 넘침 {wide}px")
+            # a field may not stick out of its card's padding
+            out_by = pg.evaluate("""() => Math.max(0, ...[...document.querySelectorAll('.panel .field input, .panel .field select')].map((i) => {
+                const b = i.closest('.body'); if (!b || !i.offsetWidth) return 0;
+                return i.getBoundingClientRect().right - (b.getBoundingClientRect().right - parseFloat(getComputedStyle(b).paddingRight)); }))""")
+            if out_by > 1:
+                problems.append(f"{tag}: 입력칸이 카드를 {out_by:.0f}px 넘음")
 
         def toast_clear(pg, tag, w):
             """A notice must not cover the open chat (on phones: its header and composer)."""
@@ -415,6 +421,45 @@ def main():
             finally:
                 desk.clock = real
             become(pg, "admin")
+            # alerts outside the app: nothing really leaves, the wire is replaced first
+            wire, notifier = [], app_of(server).state.notifier
+            notifier.http = lambda url, body, headers=None: (wire.append((url, body)), (200, "{}", 0))[1]
+            notifier.start()
+            pg.goto(base + "/#/control")
+            pg.get_by_role("link", name="긴급 알림을 받을 메신저나 문자가 연결되지 않았습니다").click()
+            pg.get_by_label("웹훅 주소").fill("https://example.com/hook")
+            pg.get_by_role("button", name="연결").first.click()
+            expect(pg.locator(".toast", has_text="웹훅 주소만 쓸 수 있습니다")).to_be_visible()
+            problems[:] = [x for x in problems if "status of 400" not in x]   # the refusal above, on purpose
+            pg.get_by_label("웹훅 주소").fill("https://hooks.slack.com/services/T0/B0/hidden-part")
+            pg.get_by_role("button", name="연결").first.click()
+            expect(pg.get_by_text("Slack 연결됨")).to_be_visible()
+            expect(pg.get_by_label("웹훅 주소")).to_have_value("")
+            pg.get_by_label("API Key").fill("TESTKEY123456789")
+            pg.get_by_label("API Secret").fill("testsecret0123456789")
+            pg.get_by_label("발신번호").fill("02-123-4567")
+            pg.get_by_role("button", name="연결", exact=True).click()
+            expect(pg.get_by_text("발신 *****4567")).to_be_visible()
+            for name, number in (("서민호", "010-0000-0001"), ("강태호", "010-0000-0002"), ("박민준", "010-0000-0003")):
+                pg.get_by_label("사람").select_option(label=next(x for x in pg.get_by_label("사람").locator("option").all_inner_texts() if x.startswith(name)))
+                pg.get_by_label("휴대폰").fill(number)
+                pg.get_by_role("button", name="등록").click()
+                expect(pg.get_by_role("list", name="등록된 번호")).to_contain_text(name)
+            pg.get_by_role("button", name="서민호에게 시험 문자").click()
+            pg.get_by_role("button", name="시험 보내기").click()
+            recent = pg.get_by_role("list", name="최근 알림")
+            expect(recent.get_by_text("보냄")).to_have_count(2)
+            t = desk.create(who["minjun"], "전사 VPN 장애로 전원 접속 불가", "모든 사람이 업무를 못 합니다", 3, 200)
+            deadline = time.time() + 10
+            while time.time() < deadline and not any("긴급 접수" in b.get("text", "") for _, b in wire):
+                time.sleep(0.1)
+            if not any("긴급 접수" in b.get("text", "") for _, b in wire):
+                problems.append("긴급 알림이 메신저로 나가지 않음")
+            pg.reload()
+            expect(recent).to_contain_text("긴급 접수")
+            if any(x in pg.content() for x in ("hidden-part", "TESTKEY", "010-0000-0002", "01000000002")):
+                problems.append("알림 설정 화면에 비밀 값이 보임")
+            pg.screenshot(path=str(out / "flow-notify.png"), full_page=True)
             # a second outage stays open for the size checks
             pg.goto(base + "/#/control")
             for n in range(2):

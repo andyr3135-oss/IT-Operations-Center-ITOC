@@ -1,6 +1,6 @@
 """SQLite store for people, tickets, their timelines, photos, guides and settings.
 
-Passwords and secrets are not stored: this local build signs people in
+Passwords and secrets are not stored (alert keys: see notify.py): this local build signs people in
 through a one-time launch token and a persona chosen on screen.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ create table if not exists users(
   role text not null check(role in ('employee','tech','admin')),
   dept text default '', title text default '', color text default '#4fd1c5',
   skills text default '{}', max_load integer default 4, on_shift integer default 1,
-  points integer default 0, created text not null);
+  points integer default 0, created text not null, phone text not null default '');
 create table if not exists tickets(
   id integer primary key, title text not null, body text not null,
   category text not null, rank text not null, status text not null,
@@ -52,6 +52,10 @@ create table if not exists audit(
   id integer primary key, user_id integer, ticket_id integer, action text not null,
   detail text default '', at text not null);
 create table if not exists holidays(day text primary key, name text not null, by_user integer, at text not null);
+create table if not exists outbox(
+  id integer primary key, channel text not null, kind text not null, text text not null, ticket_id integer, user_id integer,
+  created text not null, after text not null, status text not null, tries integer not null default 0, error text not null default '', sent text);
+create index if not exists outbox_status on outbox(status, channel);
 create table if not exists settings(key text primary key, value text not null);
 create table if not exists messages(id integer primary key autoincrement, user_id integer references users(id), body text not null default '',
   ticket_id integer references tickets(id), at text not null);
@@ -66,7 +70,8 @@ create index if not exists attachments_ticket on attachments(ticket_id);
 
 # Columns added after the first release: existing databases get them on start.
 # Guides that were already public stay public.
-ADDED = {"guides": {"status": "text not null default 'approved'", "reviewer_id": "integer",
+ADDED = {"users": {"phone": "text not null default ''"},
+         "guides": {"status": "text not null default 'approved'", "reviewer_id": "integer",
                     "reviewed": "text", "review_note": "text default ''",
                     "sources": "text default '[]'"},
          "tickets": {"incident_id": "integer", "incident_skip": "integer not null default 0",
