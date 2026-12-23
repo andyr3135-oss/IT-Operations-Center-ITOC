@@ -258,8 +258,8 @@ export function Policy() {
           <Panel title="자동 처리" icon={<Clock size={18} aria-hidden="true" />}>
             <div className="stack rules">
               {([
-                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료", "시간", 1, 336],
-                ["hold_hours", "보류 중 답이 없으면 자동 완료", "시간", 1, 720],
+                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료 (주말 제외)", "시간", 1, 336],
+                ["hold_hours", "보류 중 답이 없으면 자동 완료 (주말 제외)", "시간", 1, 720],
                 ["reopen_days", "완료 후 다시 열 수 있는 기간", "일", 0, 90],
                 ["incident_min", "같은 장애로 제안할 비슷한 요청", "건", 2, 20],
                 ["incident_minutes", "비슷한 요청을 모아 보는 시간", "분", 5, 1440],

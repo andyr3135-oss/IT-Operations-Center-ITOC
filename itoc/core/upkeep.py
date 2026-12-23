@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import timedelta
 
 from . import similar
-from .base import iso, parse
+from .base import KST, add_weekday_hours, is_weekend, iso, parse, weekday_time
 
 LOOKBACK_DAYS = 90
 DRAFT_EVERY = timedelta(days=7)
@@ -16,7 +16,7 @@ BATCH = 600          # newest solved tickets that are compared
 class Upkeep:
     # -- waiting for the requester ------------------------------------------
     # The deadline is written when the wait starts, so changing the policy
-    # never closes tickets that were promised more time.
+    # never closes tickets that were promised more time. Weekends do not count.
     def chase(self):
         s = self.settings()
         now = self.now()
@@ -25,15 +25,15 @@ class Upkeep:
             col, hours = ("confirm_due", s["confirm_hours"]) if done else ("hold_due", s["hold_hours"])
             due = parse(t[col])
             if due is None:   # waiting since before this rule existed: full time from now
-                self.store.update("tickets", t["id"], **{col: iso(now + timedelta(hours=hours))})
+                self.store.update("tickets", t["id"], **{col: iso(add_weekday_hours(now, hours))})
                 continue
             if now >= due:
                 self._auto_close(t, answered=done)
-            elif now >= due - timedelta(hours=hours) / 2 and "reminded" not in (t["flags"] or []):
-                left = max(1, round((due - now).total_seconds() / 3600))
+            elif "reminded" not in (t["flags"] or []) and not is_weekend(now) and weekday_time(now, due) <= timedelta(hours=hours) / 2:
+                d = due.astimezone(KST)
                 self.store.update("tickets", t["id"], flags=sorted({*(t["flags"] or []), "reminded"}))
                 self.event(t["id"], None, "reminder", f"{'해결되었는지 확인해' if done else '담당자의 질문에 답해'} 주세요. "
-                                                     f"약 {left}시간 뒤 자동으로 완료됩니다.")
+                                                     f"{d.month}월 {d.day}일 {d:%H:%M}까지 답이 없으면 자동으로 완료됩니다.")
 
     def _auto_close(self, t, answered):
         now = iso(self.now())

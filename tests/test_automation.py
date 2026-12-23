@@ -2,10 +2,10 @@
 import threading
 import time
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from itoc.core import similar
-from itoc.core.base import iso
+from itoc.core.base import KST, add_weekday_hours, iso, weekday_time
 from itoc.core.desk import Denied, Invalid
 from itoc.core.seed import OUTAGE, simulate_outage
 from tests.test_core import fresh, who
@@ -165,7 +165,7 @@ class Incidents(Base):
         self.assertIn("담당자가 근무를 마쳤습니다", self.d.chat(self.gm)["items"][-1]["body"])
 
 
-class Completion(Base):
+class Waiting(Base):
     def solved(self):
         tid = self.d.create(self.staff[0], "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
         self.who = self.d.user(self.d.ticket(tid)["assignee_id"])
@@ -176,6 +176,8 @@ class Completion(Base):
     def status(self, tid):
         return self.d.ticket(tid)["status"]
 
+
+class Completion(Waiting):
     def test_completes_after_24_hours_with_one_reminder(self):
         tid = self.solved()
         self.go(hours=11); self.d.tick()
@@ -242,6 +244,44 @@ class Completion(Base):
         self.assertEqual(self.status(tid), "resolved")
         self.go(hours=24); self.d.tick()
         self.assertEqual(self.status(tid), "closed")
+
+
+class Weekends(Waiting):
+    """2026-12-04 is a Friday."""
+    at = staticmethod(lambda day, h, m=0: datetime(2026, 12, day, h, m, tzinfo=KST))
+
+    def test_clock_stops_on_saturday_and_sunday(self):
+        for start, hours, end in (((3, 10), 24, (4, 10)), ((4, 18), 24, (7, 18)), ((5, 9), 24, (8, 0)), ((6, 23, 59), 1, (7, 1)),
+                                  ((4, 0), 24, (5, 0)), ((3, 12), 72, (8, 12)), ((4, 12), 24 * 10, (18, 12))):
+            got = add_weekday_hours(self.at(*start), hours)
+            self.assertEqual(got, self.at(*end), (start, hours))
+            self.assertEqual(weekday_time(self.at(*start), got), timedelta(hours=hours))
+
+    def test_uses_korean_days_with_a_utc_clock(self):
+        friday_utc = datetime.fromisoformat("2026-12-04T16:00:00+00:00")   # Saturday 01:00 in Korea
+        self.assertEqual(add_weekday_hours(friday_utc, 1), self.at(7, 1))
+
+    def test_friday_evening_waits_until_monday_evening(self):
+        self.clock.t = self.at(4, 18)
+        tid = self.solved()
+        for when in (self.at(5, 18), self.at(6, 23)):
+            self.clock.t = when; self.d.tick()
+            self.assertEqual(self.status(tid), "resolved")
+            self.assertNotIn("reminder", self.kinds(tid))
+        self.clock.t = self.at(7, 7); self.d.tick()
+        note = next(e["text"] for e in self.d.events(tid) if e["kind"] == "reminder")
+        self.assertIn("12월 7일 18:00까지", note)
+        self.clock.t = self.at(7, 17, 59); self.d.tick()
+        self.assertEqual(self.status(tid), "resolved")
+        self.clock.t = self.at(7, 18); self.d.tick()
+        self.assertEqual(self.status(tid), "closed")
+
+    def test_hold_skips_the_weekend_too(self):
+        self.clock.t = self.at(4, 12)
+        tid = self.d.create(self.staff[0], "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
+        tech = self.d.user(self.d.ticket(tid)["assignee_id"])
+        self.d.act(tech, tid, "start"); self.d.act(tech, tid, "hold", {"note": "화면을 보내 주세요"})
+        self.assertEqual(datetime.fromisoformat(self.d.ticket(tid)["hold_due"]), self.at(9, 12))
 
 
 class Drafts(Base):

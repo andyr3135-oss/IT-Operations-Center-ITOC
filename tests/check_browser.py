@@ -357,7 +357,7 @@ def main():
             expect(pg.locator(".quest .due").first).to_contain_text("뒤 자동 완료")
             pg.goto(f"{base}/#/ticket/{joined}")
             expect(pg.get_by_text("20분 안에 복구 예정입니다")).to_be_visible()
-            expect(pg.locator(".panel", has_text="해결되었나요?")).to_contain_text("23시간 59분 뒤 자동 완료")
+            expect(pg.locator(".panel", has_text="해결되었나요?")).to_contain_text("뒤 자동 완료")
             pg.screenshot(path=str(out / "flow-confirm-due.png"), full_page=True)
             # the deadline passes: completed by itself, and it can be opened again
             desk = app_of(server).state.desk

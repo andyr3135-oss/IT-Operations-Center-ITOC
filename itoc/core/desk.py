@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import assign, career, triage
-from .base import OPEN, Denied, Invalid, iso, parse
+from .base import OPEN, Denied, Invalid, add_weekday_hours, iso, parse
 from .incidents import Incidents
 from .store import Store
 from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
@@ -695,7 +695,7 @@ class Desk(Incidents, Upkeep):
 
     def mark_resolved(self, t, user, sol):
         now = self.now()
-        due = iso(now + timedelta(hours=self.settings()["confirm_hours"]))
+        due = iso(add_weekday_hours(now, self.settings()["confirm_hours"]))
         self.store.update("tickets", t["id"], status="resolved", resolved=iso(now), solution=sol, updated=iso(now),
                           confirm_due=due, hold_due=None, flags=self._without(t, "reminded"))
         self.event(t["id"], user["id"], "resolved", sol)
@@ -741,7 +741,7 @@ class Desk(Incidents, Upkeep):
             if not note:
                 raise Invalid("요청자에게 무엇이 필요한지 적어 주세요.")
             self.store.update("tickets", tid, status="on_hold", updated=now, flags=self._without(t, "reminded"),
-                              hold_due=iso(self.now() + timedelta(hours=self.settings()["hold_hours"])))
+                              hold_due=iso(add_weekday_hours(self.now(), self.settings()["hold_hours"])))
             self.event(tid, user["id"], "hold", note[:500])
         elif action == "resolve":
             if not mine or t["status"] not in ("in_progress", "on_hold"):
