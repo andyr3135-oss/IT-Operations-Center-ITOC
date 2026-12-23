@@ -202,6 +202,15 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(self.d.model_info()["correction"], before + 1)
         self.assertEqual(self.d.ticket(tid)["category"], "software")
 
+    def test_finished_work_keeps_its_target(self):
+        t = self.d.store.one("select * from tickets where status='closed' and assignee_id is not null limit 1")
+        tech = self.d.user(t["assignee_id"])
+        with self.assertRaises(Invalid):
+            self.d.reclassify(tech, t["id"], t["category"], "C" if t["rank"] != "C" else "B", "")
+        self.assertEqual(self.d.ticket(t["id"])["due"], t["due"])
+        with self.assertRaises(Invalid):
+            self.d.reclassify(tech, 10**6, "network", "B", "")
+
     def test_roles(self):
         tech = who(self.d, "yuna")
         with self.assertRaises(Denied):

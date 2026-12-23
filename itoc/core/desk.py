@@ -182,6 +182,21 @@ class Desk(Incidents, Upkeep, Duty):
     def events(self, tid):
         return self.store.q("select * from events where ticket_id=? order by id", (tid,))
 
+    def public_events(self, tid):
+        """The timeline for the requester: what happened, without the notes staff
+        write for each other (why someone was picked) or the numbers behind it."""
+        out = []
+        for e in self.events(tid):
+            if e["kind"] == "override":
+                continue
+            text = e["text"]
+            if e["kind"] == "assigned" and e["data"].get("by") in ("admin", "admin_approved"):
+                text = "관리자가 담당자를 정했습니다."
+            elif e["kind"] == "reclassified":
+                text = ""
+            out.append({**e, "text": text, "data": {}})
+        return out
+
     def event(self, tid, actor, kind, text="", **data):
         self.store.insert("events", ticket_id=tid, at=iso(self.now()), actor_id=actor, kind=kind, text=text, data=data)
 
@@ -232,8 +247,10 @@ class Desk(Incidents, Upkeep, Duty):
         if detail:
             v["body"], v["solution"] = t["body"], t["solution"]
             v["can_reopen"] = t["requester_id"] == user["id"] and self._reopenable(t)
-            v["events"] = [{**e, "actor": (self.user(e["actor_id"]) or {}).get("name")} for e in self.events(t["id"])]
-            if user["role"] in ("tech", "admin"):
+            staff = user["role"] in ("tech", "admin")
+            v["events"] = [{**e, "actor": (self.user(e["actor_id"]) or {}).get("name")}
+                           for e in (self.events(t["id"]) if staff else self.public_events(t["id"]))]
+            if staff:
                 v["ai"] = ai
             else:
                 # Employees see the outcome in plain words, not the score sheet.
@@ -643,6 +660,10 @@ class Desk(Incidents, Upkeep, Duty):
         if category not in CATEGORIES or rank not in RANKS:
             raise Invalid("분야 또는 우선순위가 올바르지 않습니다.")
         t = self.ticket(tid)
+        if not t:
+            raise Invalid("요청을 찾을 수 없습니다.")
+        if t["status"] not in OPEN:   # the target time of finished work is part of the monthly numbers
+            raise Invalid("처리 중인 요청만 분야와 우선순위를 바꿀 수 있습니다.")
         if (category, rank) == (t["category"], t["rank"]):
             return
         due = self.target(rank, parse(t["sla_from"] or t["created"]))
@@ -678,7 +699,7 @@ class Desk(Incidents, Upkeep, Duty):
             changed["threshold"] = th
         if "weights" in patch:
             w = {k: float(v) for k, v in patch["weights"].items() if k in assign.DEFAULT_WEIGHTS}
-            if any(v < 0 or v > 1 for v in w.values()) or sum({**s["weights"], **w}.values()) <= 0:
+            if any(not 0 <= v <= 1 for v in w.values()) or sum({**s["weights"], **w}.values()) <= 0:
                 raise Invalid("가중치는 0~1이며 합이 0보다 커야 합니다.")
             changed["weights"] = {**s["weights"], **w}
         if "policies" in patch:

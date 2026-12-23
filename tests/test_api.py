@@ -36,6 +36,34 @@ class Api(unittest.TestCase):
         r = self.c.post("/api/session/persona", json={"user_id": 1}, headers={**H, "Origin": "http://evil.example"})
         self.assertEqual(r.status_code, 403)
 
+    def test_requester_does_not_see_staff_notes(self):
+        self.enter()
+        self.as_("minjun")
+        t = self.c.post("/api/tickets", json={"title": "프린터가 안 됩니다", "body": "인쇄가 되지 않습니다"}, headers=H).json()
+        desk = self.app.state.desk
+        other = next(u for u in desk.users("tech") if u["id"] != (t["assignee"] or {}).get("id"))
+        url = f"/api/tickets/{t['id']}"
+        self.as_("gm")
+        self.assertEqual(self.c.post(url + "/assign", json={"user_id": other["id"], "reason": "내부 메모 하나"}, headers=H).status_code, 200)
+        new = "A" if t["rank"] != "A" else "B"
+        self.c.post(url + "/classify", json={"category": t["category"], "rank": new, "reason": "내부 메모 둘"}, headers=H)
+        self.assertIn("내부 메모 하나", self.c.get(url).text)
+        self.as_("minjun")
+        r = self.c.get(url)
+        self.assertNotIn("내부 메모", r.text)
+        self.assertTrue(all(e["data"] == {} for e in r.json()["events"]))
+        kinds = [e["kind"] for e in r.json()["events"]]
+        self.assertIn("assigned", kinds)
+        self.assertNotIn("override", kinds)
+
+    def test_not_a_number_is_refused(self):
+        self.enter()
+        self.as_("gm")
+        head = {**H, "Content-Type": "application/json"}
+        for body in ('{"weights": {"skill": NaN}}', '{"threshold": NaN}'):
+            self.assertEqual(self.c.patch("/api/admin/settings", content=body, headers=head).status_code, 400, body)
+        self.assertEqual(self.c.get("/api/admin/overview").status_code, 200)
+
     def test_incident_and_draft_roles(self):
         self.enter()
         self.as_("gm")
