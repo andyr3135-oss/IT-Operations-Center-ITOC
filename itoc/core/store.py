@@ -35,7 +35,8 @@ create table if not exists training(
   source text not null, ticket_id integer, at text not null);
 create table if not exists guides(
   id integer primary key, category text not null, title text not null, steps text not null,
-  author_id integer, uses integer default 0, created text not null, ticket_id integer);
+  author_id integer, uses integer default 0, created text not null, ticket_id integer,
+  status text not null default 'approved', reviewer_id integer, reviewed text, review_note text default '');
 create table if not exists attachments(
   id integer primary key, ticket_id integer not null references tickets(id) on delete cascade,
   user_id integer not null references users(id), name text not null, mime text not null,
@@ -55,6 +56,11 @@ create index if not exists events_ticket on events(ticket_id);
 create index if not exists attachments_ticket on attachments(ticket_id);
 """
 
+# Columns added after the first release: existing databases get them on start.
+# Guides that were already public stay public.
+ADDED = {"guides": {"status": "text not null default 'approved'", "reviewer_id": "integer",
+                    "reviewed": "text", "review_note": "text default ''"}}
+
 JSON_COLS = {"skills", "ai", "flags", "data", "steps", "value"}
 
 
@@ -70,6 +76,11 @@ class Store:
         self.con.execute("pragma journal_mode=wal")
         with self.con:
             self.con.executescript(SCHEMA)
+            for table, cols in ADDED.items():
+                have = {r["name"] for r in self.con.execute(f"pragma table_info({table})")}
+                for name, kind in cols.items():
+                    if name not in have:
+                        self.con.execute(f"alter table {table} add column {name} {kind}")
         os.chmod(self.path, 0o600)
 
     @staticmethod

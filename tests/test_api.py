@@ -36,6 +36,26 @@ class Api(unittest.TestCase):
         r = self.c.post("/api/session/persona", json={"user_id": 1}, headers={**H, "Origin": "http://evil.example"})
         self.assertEqual(r.status_code, 403)
 
+    def test_guide_approval_roles(self):
+        self.enter()
+        body = {"category": "network", "title": "VPN 재접속", "steps": ["앱을 껐다 켭니다"]}
+        self.as_("taeho")
+        self.assertEqual(self.c.post("/api/guides", json=body).status_code, 403)  # no CSRF header
+        gid = self.c.post("/api/guides", json=body, headers=H).json()["id"]
+        yes = {"approve": True, **body}
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/review", json=yes, headers=H).status_code, 403)
+        emp = next(u["login"] for u in self.app.state.desk.users("employee"))
+        self.as_(emp)
+        self.assertEqual(self.c.get("/api/guides/proposals").status_code, 403)
+        self.assertEqual(self.c.post("/api/guides", json=body, headers=H).status_code, 403)
+        self.assertNotIn(gid, [g["id"] for g in self.c.get("/api/guides").json()["items"]])
+        self.as_("gm")
+        self.assertEqual(self.c.get("/api/chat/unread").json()["guides"], 1)
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/review", json=yes, headers=H).status_code, 200)
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/review", json=yes, headers=H).status_code, 400)
+        self.as_(emp)
+        self.assertIn(gid, [g["id"] for g in self.c.get("/api/guides").json()["items"]])
+
     def test_chat_for_staff_only(self):
         self.enter()
         self.as_("minjun")

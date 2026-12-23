@@ -27,8 +27,8 @@ SIZES = [(390, 844), (768, 1024), (1280, 800), (1600, 1000)]
 THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
-    "tech": ["board", "stats"],
-    "admin": ["control", "policy", "all", "team"],
+    "tech": ["board", "stats", "guides"],
+    "admin": ["control", "policy", "all", "team", "guides"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
@@ -82,7 +82,9 @@ def main():
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="itoc-screens-"),
                     help="화면 저장 위치 (기본: 임시 디렉터리, docs/screens에는 고른 화면만 둔다)")
     ap.add_argument("--theme", choices=THEMES, help="한 테마만 검사 (두 테마를 따로 동시에 돌릴 때)")
+    ap.add_argument("--width", type=int, action="append", choices=[w for w, _ in SIZES], help="이 너비만 검사 (여러 번 지정 가능)")
     a = ap.parse_args()
+    sizes = [x for x in SIZES if not a.width or x[0] in a.width]
     themes = [a.theme] if a.theme else THEMES
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -245,6 +247,60 @@ def main():
             pg.get_by_role("button", name="대화창 닫기").click()
             expect(pg.locator(".chat-fab .count")).to_have_count(0)
             expect(pg.locator(".chat-fab")).to_be_visible()
+
+            # guides: propose -> reject with a reason -> fix -> edit and approve -> public
+            name = "VPN 인증이 반복해서 실패할 때"
+            mine = pg.locator(".proposal", has_text=name)
+            pg.goto(base + "/#/guides")
+            pg.get_by_role("button", name="가이드 제안").click()
+            form = pg.locator("form")
+            form.get_by_label("분야").select_option("network")
+            form.get_by_label("가이드 제목").fill(name)
+            form.get_by_label("해결 순서").fill("VPN 앱을 종료합니다\n\n다시 접속합니다")
+            form.get_by_role("button", name="승인 요청").click()
+            expect(mine.get_by_text("승인 대기")).to_be_visible()
+            become(pg, "employee")
+            pg.goto(base + "/#/guides")
+            expect(pg.locator(".guide").first).to_be_visible()
+            expect(pg.get_by_text(name)).to_have_count(0)
+            expect(pg.get_by_role("button", name="가이드 제안")).to_have_count(0)
+            become(pg, "admin")
+            expect(pg.locator(".tabs .count")).to_have_text("1")
+            pg.goto(base + "/#/guides")
+            mine.get_by_role("button", name="반려").click()
+            mine.get_by_label("반려 이유").fill("OTP 시간 확인을 넣어 주세요")
+            pg.screenshot(path=str(out / "flow-guide-reject.png"), full_page=True)
+            mine.get_by_role("button", name="반려").click()
+            expect(mine).to_have_count(0)
+            expect(pg.locator(".tabs .count")).to_have_count(0)
+            become(pg, "tech")
+            expect(pg.locator(".tabs .count")).to_have_text("1")
+            pg.goto(base + "/#/guides")
+            expect(mine.get_by_text("OTP 시간 확인을 넣어 주세요")).to_be_visible()
+            pg.screenshot(path=str(out / "flow-guide-rejected.png"), full_page=True)
+            mine.get_by_role("button", name="수정").click()
+            pg.locator("form").get_by_label("해결 순서").fill("VPN 앱을 종료합니다\n휴대폰 시간을 자동으로 맞춥니다\n다시 접속합니다")
+            pg.get_by_role("button", name="다시 요청").click()
+            expect(mine.get_by_text("승인 대기")).to_be_visible()
+            become(pg, "admin")
+            pg.goto(base + "/#/guides")
+            mine.get_by_role("button", name="수정").click()
+            pg.locator("form").get_by_label("가이드 제목").fill(name + " (OTP)")
+            pg.screenshot(path=str(out / "flow-guide-edit.png"), full_page=True)
+            pg.get_by_role("button", name="수정 후 승인").click()
+            expect(pg.locator(".proposal")).to_have_count(0)
+            become(pg, "employee")
+            pg.goto(base + "/#/guides")
+            expect(pg.get_by_text(name + " (OTP)")).to_be_visible()
+            # leave one waiting proposal so every size below shows the queue
+            become(pg, "tech")
+            pg.goto(base + "/#/guides")
+            pg.get_by_role("button", name="가이드 제안").click()
+            pg.locator("form").get_by_label("분야").select_option("hardware")
+            pg.locator("form").get_by_label("가이드 제목").fill("모니터가 켜지지 않을 때")
+            pg.locator("form").get_by_label("해결 순서").fill("전원 케이블을 다시 꽂습니다\n입력 신호를 바꿔 봅니다")
+            pg.get_by_role("button", name="승인 요청").click()
+            expect(pg.locator(".proposal")).to_have_count(1)
         except Exception:
             pg.screenshot(path=str(out / "fail.png"), full_page=True)
             print("흐름 실패 화면:", out / "fail.png")
@@ -252,7 +308,7 @@ def main():
         ctx.close()
 
         # -- 2. every page, size and theme ------------------------------------
-        for w, h in SIZES:
+        for w, h in sizes:
             for theme in themes:
                 ctx, pg = page(w, h, theme)
                 tag = f"{w}-{theme}"
@@ -287,7 +343,7 @@ def main():
     if problems:
         print("\n".join(problems))
         sys.exit(1)
-    print(f"OK · 흐름 1회 + {len(SIZES)}개 크기 × {len(themes)}개 테마 · 화면 {out}")
+    print(f"OK · 흐름 1회 + {len(sizes)}개 크기 × {len(themes)}개 테마 · 화면 {out}")
 
 
 if __name__ == "__main__":

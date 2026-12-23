@@ -22,6 +22,7 @@ STATUSES = {
     "new": "접수", "assigned": "배정", "in_progress": "진행 중", "on_hold": "보류",
     "resolved": "확인 대기", "closed": "완료",
 }
+GUIDE_STATUSES = {"pending": "승인 대기", "rejected": "반려", "approved": "공개"}
 OPEN = ("new", "assigned", "in_progress", "on_hold")
 POLICIES = {"auto": "자동 배정", "review": "추천 후 관리자 승인", "manual": "관리자 직접 배정"}
 DEFAULT_SETTINGS = {
@@ -282,16 +283,125 @@ class Desk:
         return self.photo_dir / a["file"], a["mime"]
 
     # -- guides (해결 가이드) --------------------------------------------------
+    # Technicians propose, an admin approves. Everyone reads approved guides only.
+    def _guide_view(self, g, people=None):
+        v = {k: g[k] for k in ("id", "category", "title", "steps", "uses", "created")}
+        v["category_label"] = CATEGORIES[g["category"]]
+        if people is not None:  # proposals: who, from which ticket, and the answer
+            author = people.get(g["author_id"])
+            v |= {"status": g["status"], "status_label": GUIDE_STATUSES[g["status"]], "ticket_id": g["ticket_id"],
+                  "note": g["review_note"] or "", "author": self.public(author) if author else None}
+        return v
+
     def guides(self, category=None, text="", limit=20):
-        rows = self.store.q("select * from guides" + (" where category=?" if category else "") + " order by uses desc, id",
-                            (category,) if category else ())
+        rows = self.store.q("select * from guides where status='approved'" + (" and category=?" if category else "") +
+                            " order by uses desc, id", (category,) if category else ())
         if text:
             want = set(triage.tokens(text))
             rows.sort(key=lambda g: -len(want & set(triage.tokens(g["title"] + " " + " ".join(g["steps"])))))
-        return [{**g, "category_label": CATEGORIES[g["category"]]} for g in rows[:limit]]
+        return [self._guide_view(g) for g in rows[:limit]]
+
+    def check_guide(self, category, title, steps):
+        if not isinstance(category, str) or category not in CATEGORIES:
+            raise Invalid("분야를 골라 주세요.")
+        if not isinstance(title, str) or not 2 <= len(title.strip()) <= 80:
+            raise Invalid("가이드 제목은 2~80자로 적어 주세요.")
+        if not isinstance(steps, list) or not all(isinstance(x, str) for x in steps):
+            raise Invalid("해결 순서를 한 줄에 하나씩 적어 주세요.")
+        steps = [x.strip() for x in steps if x.strip()]
+        if not 1 <= len(steps) <= 10 or any(len(x) > 300 for x in steps):
+            raise Invalid("해결 순서는 1~10단계, 한 단계는 300자까지입니다.")
+        if re.search(r"[\x00-\x1f]", title.strip() + "".join(steps)):
+            raise Invalid("제어 문자는 쓸 수 없습니다.")
+        return {"category": category, "title": title.strip(), "steps": steps}
+
+    def propose_guide(self, user, category, title, steps, ticket_id=None):
+        """A technician's guide waits for approval; an admin's is public at once."""
+        self.require(user, "tech", "admin")
+        f = self.check_guide(category, title, steps)
+        now = iso(self.now())
+        if user["role"] == "admin":
+            gid = self.store.insert("guides", **f, author_id=user["id"], created=now, ticket_id=ticket_id,
+                                    status="approved", reviewer_id=user["id"], reviewed=now)
+            self.audit(user, ticket_id, "guide_added", f"{gid} {f['title']}")
+        else:
+            gid = self.store.insert("guides", **f, author_id=user["id"], created=now, ticket_id=ticket_id, status="pending")
+            self.audit(user, ticket_id, "guide_proposed", f"{gid} {f['title']}")
+            self.chat_system(f"{user['name']} 님이 해결 가이드 승인을 요청했습니다: {f['title']}", ticket_id)
+        return self._guide_view(self.store.one("select * from guides where id=?", (gid,)), self.people())
+
+    def _own_proposal(self, user, gid):
+        self.require(user, "tech")
+        g = self.store.one("select * from guides where id=? and author_id=?", (gid, user["id"]))
+        if not g:
+            raise Invalid("제안을 찾을 수 없습니다.")
+        if g["status"] == "approved":
+            raise Invalid("이미 승인된 가이드입니다.")
+        return g
+
+    def revise_guide(self, user, gid, category, title, steps):
+        """Change an own proposal; a rejected one goes back to the queue."""
+        with self.lock:
+            g = self._own_proposal(user, gid)
+            f = self.check_guide(category, title, steps)
+            self.store.update("guides", gid, **f, status="pending", reviewer_id=None, reviewed=None, review_note="")
+            self.audit(user, g["ticket_id"], "guide_revised", f"{gid} {f['title']}")
+            if g["status"] == "rejected":
+                self.chat_system(f"{user['name']} 님이 해결 가이드를 고쳐 다시 요청했습니다: {f['title']}", g["ticket_id"])
+        return {"ok": True}
+
+    def withdraw_guide(self, user, gid):
+        with self.lock:
+            g = self._own_proposal(user, gid)
+            self.store.x("delete from guides where id=?", (gid,))
+            self.audit(user, g["ticket_id"], "guide_withdrawn", f"{gid} {g['title']}")
+        return {"ok": True}
+
+    def review_guide(self, user, gid, approve, category=None, title=None, steps=None, note=""):
+        """Approve the text the admin saw (or edited), or send it back with a reason."""
+        self.require(user, "admin")
+        if not isinstance(approve, bool):
+            raise Invalid("승인 또는 반려를 골라 주세요.")
+        with self.lock:
+            g = self.store.one("select * from guides where id=?", (gid,))
+            if not g:
+                raise Invalid("제안을 찾을 수 없습니다.")
+            if g["status"] != "pending":
+                raise Invalid("이미 처리된 제안입니다.")
+            done = {"reviewer_id": user["id"], "reviewed": iso(self.now())}
+            if approve:
+                f = self.check_guide(category, title, steps)
+                self.store.update("guides", gid, **f, **done, status="approved", review_note="")
+                edited = any(f[k] != g[k] for k in f)
+                self.audit(user, g["ticket_id"], "guide_approved", f"{gid} {f['title']}" + (" (수정)" if edited else ""))
+            else:
+                note = note.strip() if isinstance(note, str) else ""
+                if not 2 <= len(note) <= 300:
+                    raise Invalid("반려 이유를 2~300자로 적어 주세요.")
+                self.store.update("guides", gid, **done, status="rejected", review_note=note)
+                self.audit(user, g["ticket_id"], "guide_rejected", f"{gid} {note}")
+        return {"ok": True}
+
+    def guide_proposals(self, user):
+        """Admin: everything waiting. Technician: own proposals not yet public."""
+        self.require(user, "tech", "admin")
+        if user["role"] == "admin":
+            rows = self.store.q("select * from guides where status='pending' order by id")
+        else:
+            rows = self.store.q("select * from guides where author_id=? and status!='approved' order by status='pending', id desc", (user["id"],))
+        people = self.people()
+        return [self._guide_view(g, people) for g in rows]
+
+    def guide_todo(self, user):
+        """Menu badge: to review for an admin, to fix for a technician."""
+        if user["role"] == "admin":
+            return self.store.one("select count(*) n from guides where status='pending'")["n"]
+        if user["role"] == "tech":
+            return self.store.one("select count(*) n from guides where status='rejected' and author_id=?", (user["id"],))["n"]
+        return 0
 
     def self_fixed(self, user, guide_id):
-        g = self.store.one("select * from guides where id=?", (guide_id,))
+        g = self.store.one("select * from guides where id=? and status='approved'", (guide_id,))
         if not g:
             raise Invalid("가이드를 찾을 수 없습니다.")
         # One count per person and guide: the number means "people it helped".
@@ -538,9 +648,12 @@ class Desk:
             self.store.update("tickets", tid, status="resolved", resolved=now, solution=sol[:2000], updated=now)
             self.event(tid, user["id"], "resolved", sol[:2000])
             if data.get("guide"):
-                steps = [s.strip() for s in re.split(r"\n+", sol) if s.strip()][:10]
-                self.store.insert("guides", category=t["category"], title=t["title"][:80], steps=steps,
-                                  author_id=user["id"], created=now, ticket_id=tid)
+                steps = [re.sub(r"[\x00-\x1f]", " ", s).strip()[:300] for s in sol[:2000].splitlines() if s.strip()][:10]
+                old = self.store.one("select id from guides where ticket_id=? and author_id=? and status!='approved'", (tid, user["id"]))
+                if old:  # resolved again after a reopen: one proposal per ticket
+                    self.revise_guide(user, old["id"], t["category"], t["title"][:80], steps)
+                else:
+                    self.propose_guide(user, t["category"], t["title"][:80], steps, tid)
         elif action == "confirm":
             if t["requester_id"] != user["id"] or t["status"] != "resolved":
                 raise Invalid("요청자만 해결을 확인할 수 있습니다.")
@@ -598,7 +711,7 @@ class Desk:
             "open": len(open_rows),
             "late_open": sum(1 for t in open_rows if self.sla(t)["breached"]),
             "reopened": sum(1 for t in rows if t["reopen_count"]),
-            "guides": self.store.one("select count(*) n from guides where author_id=? and created>=?", (uid, since))["n"],
+            "guides": self.store.one("select count(*) n from guides where author_id=? and status='approved' and created>=?", (uid, since))["n"],
         }
 
     def month_start(self):

@@ -360,10 +360,10 @@ function Actions({ q, after }: { q: Ticket; after: After }) {
           <label className="field">조치 내용
             <textarea value={sol} onChange={(e) => setSol(e.target.value)} maxLength={2000} placeholder={"원인: …\n조치: …"} />
           </label>
-          <label className="switch small"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />해결 가이드로도 등록</label>
+          <label className="switch small"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />해결 가이드로 제안</label>
           <div className="row">
             <button className="btn primary" disabled={sol.trim().length < 5}
-              onClick={() => after(act("resolve", { solution: sol, guide }), "해결을 보고했습니다. 요청자 확인을 기다립니다.")}>
+              onClick={() => after(act("resolve", { solution: sol, guide }), guide ? "해결을 보고하고 가이드 승인을 요청했습니다." : "해결을 보고했습니다. 요청자 확인을 기다립니다.")}>
               <Check size={16} aria-hidden="true" />해결 보고
             </button>
             <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="요청자에게 필요한 것" aria-label="보류 이유" maxLength={500} />

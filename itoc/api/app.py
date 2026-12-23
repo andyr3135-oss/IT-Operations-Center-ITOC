@@ -204,7 +204,30 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         me(request)
         if category and category not in CATEGORIES:
             raise Invalid("분야가 올바르지 않습니다.")
-        return {"items": desk.guides(category, q[:200], 40)}
+        return {"items": desk.guides(category, q[:200], 200)}
+
+    @app.post("/api/guides")
+    async def guide_new(request: Request):
+        u, b = me(request), await request.json()
+        return desk.propose_guide(u, b.get("category"), b.get("title"), b.get("steps"))
+
+    @app.get("/api/guides/proposals")
+    def guide_proposals(request: Request):
+        return {"items": desk.guide_proposals(me(request))}
+
+    @app.patch("/api/guides/{gid}")
+    async def guide_revise(request: Request, gid: int):
+        u, b = me(request), await request.json()
+        return desk.revise_guide(u, gid, b.get("category"), b.get("title"), b.get("steps"))
+
+    @app.post("/api/guides/{gid}/withdraw")
+    def guide_withdraw(request: Request, gid: int):
+        return desk.withdraw_guide(me(request), gid)
+
+    @app.post("/api/guides/{gid}/review")
+    async def guide_review(request: Request, gid: int):
+        u, b = me(request), await request.json()
+        return desk.review_guide(u, gid, b.get("approve"), b.get("category"), b.get("title"), b.get("steps"), b.get("note", ""))
 
     @app.post("/api/guides/{gid}/solved")
     def solved(request: Request, gid: int):
@@ -237,7 +260,8 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
 
     @app.get("/api/chat/unread")
     def chat_unread(request: Request):
-        return {"n": desk.chat_unread(me(request))}
+        u = me(request)
+        return {"n": desk.chat_unread(u), "guides": desk.guide_todo(u)}
 
     @app.get("/api/admin/overview")
     def overview(request: Request):

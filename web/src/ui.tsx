@@ -6,6 +6,7 @@ import type { Meta, Person, Ticket, Sla } from "./api";
 export interface Ctx {
   me: Person;
   meta: Meta;
+  guideTodo: number;
   toast: (text: string, kind?: "ok" | "bad") => void;
   refreshMe: () => Promise<void>;
   tick: number; // bumps when data changed somewhere, so views reload

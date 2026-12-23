@@ -5,7 +5,8 @@ import {
 import { api, ApiError, Json, Meta, Person } from "./api";
 import { go, useRoute } from "./route";
 import { AppCtx, Avatar, Loading, useToasts, clearLoadCache } from "./ui";
-import { EmployeeHome, Guides, NewRequest } from "./employee";
+import { EmployeeHome, NewRequest } from "./employee";
+import { Guides } from "./guides";
 import { Board, MyStats, Team } from "./tech";
 import { AllTickets, Control, Policy } from "./admin";
 import { TicketPage } from "./ticket";
@@ -17,8 +18,8 @@ const MODES = {
   admin: { name: "관리자", sub: "배정·운영 관리", icon: ShieldCheck, home: "control" },
 } as const;
 
-type Nav = { to: string; label: string; icon: typeof Plus; count?: number };
-function navFor(role: Person["role"]): Nav[] {
+type Nav = { to: string; label: string; icon: typeof Plus; count?: number; countLabel?: string };
+function navFor(role: Person["role"], guideTodo: number): Nav[] {
   if (role === "employee")
     return [
       { to: "home", label: "내 요청", icon: Inbox },
@@ -29,13 +30,14 @@ function navFor(role: Person["role"]): Nav[] {
     return [
       { to: "board", label: "업무 보드", icon: ClipboardList },
       { to: "stats", label: "내 처리 현황", icon: BarChart3 },
-      { to: "guides", label: "해결 가이드", icon: BookOpen },
+      { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "반려된 제안" },
     ];
   return [
     { to: "control", label: "운영 현황", icon: LayoutGrid },
     { to: "policy", label: "배정 정책", icon: SlidersHorizontal },
     { to: "all", label: "전체 요청", icon: ListChecks },
     { to: "team", label: "담당자 현황", icon: Users },
+    { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "승인 대기" },
   ];
 }
 
@@ -56,6 +58,7 @@ export default function App() {
   const [error, setError] = useState<ApiError | null>(null);
   const [tick, setTick] = useState(0);
   const [unread, setUnread] = useState(0);
+  const [guideTodo, setGuideTodo] = useState(0);
   const { toast, view: toasts } = useToasts();
   const route = useRoute();
   const [theme, flip] = useTheme();
@@ -77,16 +80,20 @@ export default function App() {
     setSession(s);
   }, []);
 
-  // Unread team messages: a light 15-second check, paused in hidden tabs.
+  // Unread team messages and guide proposals: a light 15-second check, paused in hidden tabs.
   const staff = session?.me && session.me.role !== "employee";
   useEffect(() => {
+    setGuideTodo(0);
     if (!staff) return;
-    const check = () => { if (!document.hidden) api.get("/api/chat/unread").then((d) => setUnread(d.n)).catch(() => {}); };
+    const check = () => { if (!document.hidden) api.get("/api/chat/unread").then((d) => { setUnread(d.n); setGuideTodo(d.guides); }).catch(() => {}); };
     check();
     const t = setInterval(check, 15000);
     document.addEventListener("visibilitychange", check);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [staff, session?.me?.id]);
+  useEffect(() => {
+    if (staff && tick) api.get("/api/chat/unread").then((d) => setGuideTodo(d.guides)).catch(() => {});
+  }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const chatSeen = useCallback(() => setUnread(0), []);
   const [chatOpen, setChatOpen] = useState(false);
   const openChat = useCallback(() => setChatOpen(true), []);
@@ -106,7 +113,7 @@ export default function App() {
   if (!me || route[0] === "select") return <Select people={session.people} pick={pick} theme={theme} flip={flip} />;
 
   const mode = MODES[me.role];
-  const nav = navFor(me.role);
+  const nav = navFor(me.role, guideTodo);
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
     home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], policy: ["admin"], all: ["admin"],
@@ -131,7 +138,7 @@ export default function App() {
   const ModeIcon = mode.icon;
 
   return (
-    <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1), unread, chatSeen, openChat }}>
+    <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1), unread, chatSeen, openChat, guideTodo }}>
       <div className="shell" data-role={me.role}>
         <header className="deskbar">
           <a className="brand" href={`#/${mode.home}`} aria-label="ITOC 처음 화면">
@@ -143,7 +150,7 @@ export default function App() {
             {nav.map((n) => (
               <a key={n.to} href={`#/${n.to}`} aria-current={page === n.to ? "page" : undefined}>
                 <n.icon size={16} aria-hidden="true" />{n.label}
-                {n.count ? <span className="count" aria-label={`읽지 않음 ${n.count}`}>{n.count > 99 ? "99+" : n.count}</span> : null}
+                {n.count ? <span className="count" aria-label={`${n.countLabel} ${n.count}`}>{n.count > 99 ? "99+" : n.count}</span> : null}
               </a>
             ))}
           </nav>
@@ -171,7 +178,7 @@ export default function App() {
           {nav.map((n) => (
             <a key={n.to} href={`#/${n.to}`} aria-current={page === n.to ? "page" : undefined}>
               <n.icon size={20} aria-hidden="true" />{n.label}
-              {n.count ? <span className="count" aria-label={`읽지 않음 ${n.count}`}>{n.count > 99 ? "99+" : n.count}</span> : null}
+              {n.count ? <span className="count" aria-label={`${n.countLabel} ${n.count}`}>{n.count > 99 ? "99+" : n.count}</span> : null}
             </a>
           ))}
         </nav>

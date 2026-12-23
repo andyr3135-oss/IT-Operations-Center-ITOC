@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Bot, Check, Plus, Search, Send } from "lucide-react";
+import { BookOpen, Bot, Check, Plus, Send } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { go } from "./route";
 import { Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
@@ -187,43 +187,6 @@ export function NewRequest() {
           )}
         </div>
       </div>
-    </>
-  );
-}
-
-export function Guides() {
-  const app = useApp();
-  const [cat, setCat] = useState("");
-  const [q, setQ] = useState("");
-  const [qq, setQQ] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setQQ(q.trim()), 250);
-    return () => clearTimeout(t);
-  }, [q]);
-  const [data, , err] = useLoad<{ items: Json[] }>(`guides:${cat}:${qq}`,
-    () => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q: qq })}`), [cat, qq]);
-  return (
-    <>
-      <PageHead title="해결 가이드" count={data?.items.length} />
-      <div className="row">
-        <label className="grow search"><Search size={16} aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="증상으로 찾기" aria-label="가이드 찾기" /></label>
-        <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="분야" className="narrow">
-          <option value="">전체 분야</option>
-          {Object.entries(app.meta.categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-      </div>
-      {!data ? <Loading err={err} /> : (
-        <div className="grid3">
-          {data.items.map((g) => (
-            <div className="guide panel" key={g.id}>
-              <div className="row between"><span className="tag info">{g.category_label}</span><span className="tiny muted">{g.uses}명에게 도움</span></div>
-              <b>{g.title}</b>
-              <ol>{g.steps.map((s: string, i: number) => <li key={i}>{s}</li>)}</ol>
-            </div>
-          ))}
-          {data.items.length === 0 && <Empty>찾는 가이드가 없습니다.</Empty>}
-        </div>
-      )}
     </>
   );
 }
