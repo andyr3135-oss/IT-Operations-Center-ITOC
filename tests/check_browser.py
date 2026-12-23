@@ -292,6 +292,30 @@ def main():
             become(pg, "employee")
             pg.goto(base + "/#/guides")
             expect(pg.get_by_text(name + " (OTP)")).to_be_visible()
+            expect(pg.get_by_role("button", name="내리기")).to_have_count(0)
+            # a public guide: edit, take down, put back; one stays down for the size checks
+            become(pg, "admin")
+            pg.goto(base + "/#/guides")
+            card = pg.get_by_role("article", name=name + " (OTP)")
+            card.get_by_role("button", name="수정").click()
+            pg.locator("form").get_by_label("가이드 제목").fill(name + " 확인")
+            # an open form must not stretch the steps of its neighbours
+            gap = pg.evaluate("Math.max(...[...document.querySelectorAll('.guide ol')].flatMap((o) => [...o.children].slice(1).map((li) => li.getBoundingClientRect().top - li.previousElementSibling.getBoundingClientRect().bottom)))")
+            if gap > 6:
+                problems.append(f"가이드 단계 간격 {gap}px")
+            pg.screenshot(path=str(out / "flow-guide-public-edit.png"), full_page=True)
+            pg.get_by_role("button", name="저장").click()
+            card = pg.get_by_role("article", name=name + " 확인")
+            card.get_by_role("button", name="내리기").click()
+            down = pg.locator(".archived")
+            expect(down.locator(".count")).to_have_text("1")
+            expect(pg.locator(".page > .grid3")).not_to_contain_text(name)
+            down.locator("summary").click()
+            down.get_by_role("button", name="다시 공개").click()
+            expect(down).to_have_count(0)
+            expect(pg.locator(".page > .grid3")).to_contain_text(name)
+            card.get_by_role("button", name="내리기").click()
+            expect(down.locator(".count")).to_have_text("1")
             # leave one waiting proposal so every size below shows the queue
             become(pg, "tech")
             pg.goto(base + "/#/guides")
@@ -320,6 +344,8 @@ def main():
                     for name in names:
                         pg.goto(f"{base}/#/{name}")
                         pg.wait_for_timeout(350)
+                        if (role, name) == ("admin", "guides"):
+                            pg.locator(".archived summary").click()
                         overflow(pg, f"{tag} {role}/{name}")
                         words(pg, f"{tag} {role}/{name}")
                         if w in (390, 1600) or name in ("control", "board", "home"):

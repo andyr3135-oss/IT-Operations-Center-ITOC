@@ -304,8 +304,14 @@ details.fix summary { cursor: pointer; font-size: 14px; font-weight: 700; color:
 .proposals { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 16px; align-items: start; }
 .proposal { border-top-color: var(--signal); }
 .proposal li, .guide li, .guide > b { overflow-wrap: anywhere; }
+.guide-tools { align-self: end; padding-top: 4px; }
+.guide { grid-template-rows: auto auto 1fr; }
+.guide:has(form), .proposal { grid-template-rows: none; }
+.archived summary { cursor: pointer; font-weight: 700; padding: 10px 0; }
+.archived summary .count { font-family: var(--mono); color: var(--muted); margin-left: 4px; }
+.archived .grid3 { margin-top: 8px; }
 .bad-text { color: var(--bad); }
-.guide ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14.5px; }
+.guide ol { align-content: start; margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14.5px; }
 .stars { display: flex; gap: 6px; }
 .stars button { width: 44px; height: 44px; border: 1px solid var(--line2); background: var(--surface); color: var(--faint); cursor: pointer; border-radius: var(--r-sm); }
 .stars button.on { color: #f0a020; border-color: #f0a020; background: color-mix(in srgb, #f0a020 12%, var(--surface)); }

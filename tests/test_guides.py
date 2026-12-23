@@ -93,6 +93,45 @@ class GuideApproval(unittest.TestCase):
     def test_admin_adds_directly(self):
         self.assertIn(self.d.propose_guide(self.admin, "account", "비밀번호 규칙", STEPS)["id"], self.public_ids())
 
+    def test_edit_take_down_and_restore(self):
+        g = self.d.guides()[0]
+        self.d.self_fixed(self.emp, g["id"])
+        self.d.edit_guide(self.admin, g["id"], "account", "새 제목", ["하나"])
+        now = next(x for x in self.d.guides(limit=200) if x["id"] == g["id"])
+        self.assertEqual((now["title"], now["category"], now["steps"], now["uses"]), ("새 제목", "account", ["하나"], g["uses"] + 1))
+        self.d.archive_guide(self.admin, g["id"], True)
+        self.assertNotIn(g["id"], self.public_ids())
+        self.assertEqual([x["id"] for x in self.d.archived_guides(self.admin)], [g["id"]])
+        for call in (lambda: self.d.self_fixed(self.emp, g["id"]), lambda: self.d.archive_guide(self.admin, g["id"], True),
+                     lambda: self.d.edit_guide(self.admin, g["id"], "account", "내린 것", ["하나"]),
+                     lambda: self.d.archive_guide(self.admin, g["id"], "false")):
+            with self.assertRaises(Invalid):
+                call()
+        self.d.archive_guide(self.admin, g["id"], False)
+        self.assertIn(g["id"], self.public_ids())
+        self.assertEqual(self.d.archived_guides(self.admin), [])
+
+    def test_only_admin_manages_public_guides(self):
+        gid = self.d.guides()[0]["id"]
+        for u in (self.tech, self.emp):
+            for call in (lambda: self.d.edit_guide(u, gid, "account", "새 제목", STEPS), lambda: self.d.archive_guide(u, gid, True),
+                         lambda: self.d.archived_guides(u)):
+                with self.assertRaises(Denied):
+                    call()
+
+    def test_author_cannot_touch_a_taken_down_guide(self):
+        gid = self.propose()
+        with self.assertRaises(Invalid):
+            self.d.edit_guide(self.admin, gid, "network", "승인 우회", STEPS)
+        with self.assertRaises(Invalid):
+            self.d.archive_guide(self.admin, gid, False)
+        self.approve(gid)
+        self.d.archive_guide(self.admin, gid, True)
+        self.assertEqual(self.d.guide_proposals(self.tech), [])
+        for call in (lambda: self.d.revise_guide(self.tech, gid, "network", "다시", STEPS), lambda: self.d.withdraw_guide(self.tech, gid)):
+            with self.assertRaises(Invalid):
+                call()
+
     def test_resolve_proposes_once_per_ticket(self):
         tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
         tech = self.d.user(self.d.ticket(tid)["assignee_id"])

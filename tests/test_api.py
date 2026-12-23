@@ -53,7 +53,14 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.get("/api/chat/unread").json()["guides"], 1)
         self.assertEqual(self.c.post(f"/api/guides/{gid}/review", json=yes, headers=H).status_code, 200)
         self.assertEqual(self.c.post(f"/api/guides/{gid}/review", json=yes, headers=H).status_code, 400)
+        edit = {**body, "title": "VPN 다시 접속"}
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/edit", json=edit, headers=H).status_code, 200)
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/archive", json={"archived": True}, headers=H).status_code, 200)
+        self.assertEqual([g["title"] for g in self.c.get("/api/guides/archived").json()["items"]], ["VPN 다시 접속"])
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/archive", json={"archived": False}, headers=H).status_code, 200)
         self.as_(emp)
+        self.assertEqual(self.c.get("/api/guides/archived").status_code, 403)
+        self.assertEqual(self.c.post(f"/api/guides/{gid}/archive", json={"archived": True}, headers=H).status_code, 403)
         self.assertIn(gid, [g["id"] for g in self.c.get("/api/guides").json()["items"]])
 
     def test_chat_for_staff_only(self):

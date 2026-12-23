@@ -215,6 +215,20 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def guide_proposals(request: Request):
         return {"items": desk.guide_proposals(me(request))}
 
+    @app.get("/api/guides/archived")
+    def guide_archived(request: Request):
+        return {"items": desk.archived_guides(me(request))}
+
+    @app.post("/api/guides/{gid}/edit")
+    async def guide_edit(request: Request, gid: int):
+        u, b = me(request), await request.json()
+        return desk.edit_guide(u, gid, b.get("category"), b.get("title"), b.get("steps"))
+
+    @app.post("/api/guides/{gid}/archive")
+    async def guide_archive(request: Request, gid: int):
+        u, b = me(request), await request.json()
+        return desk.archive_guide(u, gid, b.get("archived"))
+
     @app.patch("/api/guides/{gid}")
     async def guide_revise(request: Request, gid: int):
         u, b = me(request), await request.json()

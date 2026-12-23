@@ -22,7 +22,7 @@ STATUSES = {
     "new": "접수", "assigned": "배정", "in_progress": "진행 중", "on_hold": "보류",
     "resolved": "확인 대기", "closed": "완료",
 }
-GUIDE_STATUSES = {"pending": "승인 대기", "rejected": "반려", "approved": "공개"}
+GUIDE_STATUSES = {"pending": "승인 대기", "rejected": "반려", "approved": "공개", "archived": "내림"}
 OPEN = ("new", "assigned", "in_progress", "on_hold")
 POLICIES = {"auto": "자동 배정", "review": "추천 후 관리자 승인", "manual": "관리자 직접 배정"}
 DEFAULT_SETTINGS = {
@@ -335,7 +335,7 @@ class Desk:
         g = self.store.one("select * from guides where id=? and author_id=?", (gid, user["id"]))
         if not g:
             raise Invalid("제안을 찾을 수 없습니다.")
-        if g["status"] == "approved":
+        if g["status"] not in ("pending", "rejected"):
             raise Invalid("이미 승인된 가이드입니다.")
         return g
 
@@ -382,13 +382,43 @@ class Desk:
                 self.audit(user, g["ticket_id"], "guide_rejected", f"{gid} {note}")
         return {"ok": True}
 
+    def _published(self, user, gid, status):
+        self.require(user, "admin")
+        g = self.store.one("select * from guides where id=?", (gid,))
+        if not g or g["status"] != status:
+            raise Invalid("가이드를 찾을 수 없습니다. 그 사이 상태가 바뀌었을 수 있습니다.")
+        return g
+
+    def edit_guide(self, user, gid, category, title, steps):
+        """Change a public guide in place; its helped count stays."""
+        with self.lock:
+            g = self._published(user, gid, "approved")
+            f = self.check_guide(category, title, steps)
+            self.store.update("guides", gid, **f)
+            self.audit(user, g["ticket_id"], "guide_edited", f"{gid} {g['title']} → {f['title']}")
+        return {"ok": True}
+
+    def archive_guide(self, user, gid, archived):
+        """Take a guide down, or put it back. Nothing is deleted."""
+        if not isinstance(archived, bool):
+            raise Invalid("내리기 또는 다시 공개를 골라 주세요.")
+        with self.lock:
+            g = self._published(user, gid, "approved" if archived else "archived")
+            self.store.update("guides", gid, status="archived" if archived else "approved")
+            self.audit(user, g["ticket_id"], "guide_archived" if archived else "guide_restored", f"{gid} {g['title']}")
+        return {"ok": True}
+
+    def archived_guides(self, user):
+        self.require(user, "admin")
+        return [self._guide_view(g) for g in self.store.q("select * from guides where status='archived' order by title, id")]
+
     def guide_proposals(self, user):
         """Admin: everything waiting. Technician: own proposals not yet public."""
         self.require(user, "tech", "admin")
         if user["role"] == "admin":
             rows = self.store.q("select * from guides where status='pending' order by id")
         else:
-            rows = self.store.q("select * from guides where author_id=? and status!='approved' order by status='pending', id desc", (user["id"],))
+            rows = self.store.q("select * from guides where author_id=? and status in ('pending','rejected') order by status='pending', id desc", (user["id"],))
         people = self.people()
         return [self._guide_view(g, people) for g in rows]
 
@@ -649,7 +679,7 @@ class Desk:
             self.event(tid, user["id"], "resolved", sol[:2000])
             if data.get("guide"):
                 steps = [re.sub(r"[\x00-\x1f]", " ", s).strip()[:300] for s in sol[:2000].splitlines() if s.strip()][:10]
-                old = self.store.one("select id from guides where ticket_id=? and author_id=? and status!='approved'", (tid, user["id"]))
+                old = self.store.one("select id from guides where ticket_id=? and author_id=? and status in ('pending','rejected')", (tid, user["id"]))
                 if old:  # resolved again after a reopen: one proposal per ticket
                     self.revise_guide(user, old["id"], t["category"], t["title"][:80], steps)
                 else:

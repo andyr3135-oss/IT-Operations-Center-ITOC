@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
-import { Check, Pencil, Plus, Search, Send, Trash2, Undo2 } from "lucide-react";
+import { Check, EyeOff, Pencil, Plus, Search, Send, Trash2, Undo2 } from "lucide-react";
 import { api, Json, Person } from "./api";
 import { ago, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
 
@@ -60,17 +60,64 @@ export function Guides() {
       </div>
       {!data ? <Loading err={err} /> : (
         <div className="grid3">
-          {data.items.map((g) => (
-            <div className="guide panel" key={g.id}>
-              <div className="row between"><span className="tag info">{g.category_label}</span><span className="tiny muted">{g.uses}명에게 도움</span></div>
-              <b>{g.title}</b>
-              <Steps steps={g.steps} />
-            </div>
-          ))}
+          {data.items.map((g) => <Published key={g.id} g={g} admin={role === "admin"} run={run} />)}
           {data.items.length === 0 && <Empty>찾는 가이드가 없습니다.</Empty>}
         </div>
       )}
+      {role === "admin" && <Archived run={run} />}
     </>
+  );
+}
+
+function Published({ g, admin, run }: { g: Guide; admin: boolean; run: Run }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <article className="guide panel" aria-label={g.title}>
+      <div className="row between"><span className="tag info">{g.category_label}</span><span className="tiny muted">{g.uses}명에게 도움</span></div>
+      {editing ? (
+        <GuideForm init={g} onCancel={() => setEditing(false)} label="저장" icon={<Check size={16} aria-hidden="true" />}
+          onSave={async (d) => { if (await run(api.post(`/api/guides/${g.id}/edit`, d), "가이드를 고쳤습니다.")) setEditing(false); }} />
+      ) : (
+        <>
+          <b>{g.title}</b>
+          <Steps steps={g.steps} />
+          {admin && (
+            <div className="row guide-tools">
+              <button className="btn small" onClick={() => setEditing(true)}><Pencil size={14} aria-hidden="true" />수정</button>
+              <button className="btn small ghost" disabled={busy}
+                onClick={async () => { setBusy(true); await run(api.post(`/api/guides/${g.id}/archive`, { archived: true }), "가이드를 내렸습니다. 아래 ‘내린 가이드’에서 되돌릴 수 있습니다."); setBusy(false); }}>
+                <EyeOff size={14} aria-hidden="true" />내리기
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+/** Admin only: guides taken down, folded away until needed. */
+function Archived({ run }: { run: Run }) {
+  const app = useApp();
+  const [data] = useLoad<{ items: Guide[] }>("guides-archived", () => api.get("/api/guides/archived"), [app.tick]);
+  if (!data?.items.length) return null;
+  return (
+    <details className="archived">
+      <summary>내린 가이드 <span className="count">{data.items.length}</span></summary>
+      <div className="grid3">
+        {data.items.map((g) => (
+          <article className="guide panel" key={g.id} aria-label={g.title}>
+            <div className="row between"><span className="tag">내림</span><span className="tag info">{g.category_label}</span></div>
+            <b>{g.title}</b>
+            <Steps steps={g.steps} />
+            <div className="row guide-tools">
+              <button className="btn small" onClick={() => run(api.post(`/api/guides/${g.id}/archive`, { archived: false }), "가이드를 다시 공개했습니다.")}><Undo2 size={14} aria-hidden="true" />다시 공개</button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </details>
   );
 }
 
