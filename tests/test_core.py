@@ -54,8 +54,18 @@ class Triage(unittest.TestCase):
 
     def test_company_wide_outage_is_urgent(self):
         for text, want in (("전사 서버 장애로 전원 접속 불가", "S"), ("회사 전체 인터넷이 안 됩니다", "S"), ("전 직원 메일이 안 됩니다", "S"),
-                           ("전사 공지 메일 문구 문의", "A"), ("방송 송전사 연락 불가", "B"), ("컴퓨터 전원이 안 됩니다", "A"), ("VPN 접속이 안 됩니다", "B")):
+                           ("전사 공지 메일 문구 문의", "A"), ("방송 송전사 연락 불가", "B"), ("컴퓨터 전원이 안 됩니다", "B"), ("VPN 접속이 안 됩니다", "B")):
             self.assertEqual(triage.rank(text, "network", 1, 1)[0], want, text)
+
+    def test_power_is_not_everyone(self):
+        """'전원' is usually electric power; the affected-people choice says how many."""
+        for text in ("노트북 전원이 안 켜져요", "모니터 전원 불량", "PC 전원이 꺼집니다"):
+            self.assertEqual(triage.rank(text, "hardware", 3, 1)[0], "B", text)
+            self.assertEqual(triage.rank(text, "hardware", 1, 1)[0], "C", text)
+            self.assertEqual(triage.rank(text, "hardware", 3, 5)[0], "A", text)
+        rank, why = triage.rank("노트북 전원이 안 켜져요", "hardware", 3, 1)
+        self.assertFalse([w for w in why if "여러 사람" in w])
+        self.assertEqual(triage.rank("팀 전원 접속 불가", "network", 3, 20)[0], "S")
 
     def test_vague_text_has_low_confidence(self):
         c = self.m.classify("뭔가 이상해요")
