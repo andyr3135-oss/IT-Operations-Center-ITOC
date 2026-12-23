@@ -1,6 +1,6 @@
 {
-  "name": "ITOC · IT 지원 센터",
-  "short_name": "ITOC",
+  "name": "PIOC · IT 지원 센터",
+  "short_name": "PIOC",
   "description": "PC·계정·네트워크 문제를 사진과 함께 접수하면 담당자가 자동 배정됩니다.",
   "lang": "ko",
   "start_url": "/",

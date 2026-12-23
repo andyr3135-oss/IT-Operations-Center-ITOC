@@ -221,9 +221,9 @@ class Notifier:
                 return
             if kind == "solved":
                 d = parse(t["confirm_due"]).astimezone(KST)
-                text = fit(f"[ITOC] {no} ", title, f" 해결. {d.month}/{d.day} {d:%H:%M}까지 확인이 없으면 자동 완료")
+                text = fit(f"[PIOC] {no} ", title, f" 해결. {d.month}/{d.day} {d:%H:%M}까지 확인이 없으면 자동 완료")
             else:
-                text = fit(f"[ITOC] {no} ", title, " 담당자가 질문했습니다. 앱에서 답해 주세요")
+                text = fit(f"[PIOC] {no} ", title, " 담당자가 질문했습니다. 앱에서 답해 주세요")
             # not at night: the deadline does not run then either
             self._put("sms", kind, text, t["id"], person["id"], next_working(self.desk.now(), self.desk.days_off()))
             return
@@ -238,7 +238,7 @@ class Notifier:
             if not to:      # the people responsible have no number: better anyone than no one
                 to = [u for u in staff if u["phone"]]
             for u in to:
-                self._put("sms", kind, fit(f"[ITOC {'긴급' if kind == 'urgent' else '긴급 초과'}] {no} ", title, f" {lead}"), t["id"], u["id"])
+                self._put("sms", kind, fit(f"[PIOC {'긴급' if kind == 'urgent' else '긴급 초과'}] {no} ", title, f" {lead}"), t["id"], u["id"])
 
     def _put(self, channel, kind, text, tid=None, uid=None, after=None):
         if not self.conf.get(channel):
@@ -317,7 +317,7 @@ class Notifier:
             raise Invalid("번호가 등록된 사람을 골라 주세요.")
         now, error = iso(self.desk.now()), ""
         try:
-            self._send(channel, "[ITOC] 시험 알림입니다.", uid if channel == "sms" else None)
+            self._send(channel, "[PIOC] 시험 알림입니다.", uid if channel == "sms" else None)
         except Failed as e:
             error = str(e)
         self.desk.store.insert("outbox", channel=channel, kind="test", text="", user_id=uid if channel == "sms" else None, created=now, after=now,

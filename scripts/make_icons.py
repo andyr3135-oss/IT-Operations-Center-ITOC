@@ -1,4 +1,4 @@
-"""Render the PWA PNG icons from web/public/icon.svg with Playwright."""
+"""Render the PWA PNG icons from scripts/icon-large.svg with Playwright."""
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -7,7 +7,7 @@ PUB = Path(__file__).resolve().parents[1] / "web" / "public"
 
 
 def main():
-    svg = (PUB / "icon.svg").read_text()
+    svg = Path(__file__).with_name("icon-large.svg").read_text()
     with sync_playwright() as p:
         b = p.chromium.launch()
         for name, size, pad in (("icon-192.png", 192, 0), ("icon-512.png", 512, 0), ("icon-maskable-512.png", 512, 0.12)):

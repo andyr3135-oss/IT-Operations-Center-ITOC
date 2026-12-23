@@ -43,15 +43,37 @@ function navFor(role: Person["role"], guideTodo: number): Nav[] {
   ];
 }
 
-function useTheme(): [string, () => void] {
+function useTheme(): [string, (t: string) => void] {
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "light");
-  const flip = () => {
-    const t = theme === "dark" ? "light" : "dark";
+  const choose = (t: string) => {
     document.documentElement.dataset.theme = t;
     localStorage.setItem("itoc-theme", t);
     setTheme(t);
   };
-  return [theme, flip];
+  return [theme, choose];
+}
+
+/* Same mark, name and theme switch as LAC, TAC and Data Studio. */
+function Lockup() {
+  return (
+    <>
+      <img src="/icon.svg" width={48} height={48} alt="" />
+      <span><b>PIOC</b><small>IT Operations Center</small></span>
+    </>
+  );
+}
+
+function ThemePicker({ theme, choose }: { theme: string; choose: (t: string) => void }) {
+  return (
+    <div className="theme-picker" role="group" aria-label="화면 테마">
+      <button data-theme-choice="light" aria-label="라이트 테마" title="라이트 테마" aria-pressed={theme !== "dark"} onClick={() => choose("light")}>
+        <Sun size={17} aria-hidden="true" />
+      </button>
+      <button data-theme-choice="dark" aria-label="다크 테마" title="다크 테마" aria-pressed={theme === "dark"} onClick={() => choose("dark")}>
+        <Moon size={17} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 export default function App() {
@@ -63,7 +85,7 @@ export default function App() {
   const [guideTodo, setGuideTodo] = useState(0);
   const { toast, view: toasts } = useToasts();
   const route = useRoute();
-  const [theme, flip] = useTheme();
+  const [theme, choose] = useTheme();
 
   const load = useCallback(async () => {
     try {
@@ -125,7 +147,8 @@ export default function App() {
     go(MODES[r.me.role as Person["role"]].home);
   };
 
-  if (!me || route[0] === "select") return <Select people={session.people} pick={pick} theme={theme} flip={flip} />;
+  if (!me || route[0] === "select") document.title = "PIOC · 사용자 선택";
+  if (!me || route[0] === "select") return <Select people={session.people} pick={pick} theme={theme} choose={choose} />;
 
   const mode = MODES[me.role];
   const nav = navFor(me.role, guideTodo);
@@ -151,16 +174,14 @@ export default function App() {
     case "ticket": body = <TicketPage id={Number(route[1])} />; break;
   }
   const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : nav.find((n) => n.to === page)?.label || "";
+  document.title = `PIOC · ${label}`;
   const ModeIcon = mode.icon;
 
   return (
     <AppCtx.Provider value={{ me, meta, toast, refreshMe, tick, bump: () => setTick((t) => t + 1), unread, chatSeen, openChat, guideTodo }}>
       <div className="shell" data-role={me.role}>
         <header className="deskbar">
-          <a className="brand" href={`#/${mode.home}`} aria-label="ITOC 처음 화면">
-            <span className="mark" aria-hidden="true">IT</span>
-            <b>ITOC</b>
-          </a>
+          <a className="brand" href={`#/${mode.home}`} aria-label="PIOC 처음 화면"><Lockup /></a>
           <span className="desk-role"><ModeIcon size={13} aria-hidden="true" />{mode.name}</span>
           <nav className="tabs" aria-label="주 메뉴">
             {nav.map((n) => (
@@ -173,9 +194,7 @@ export default function App() {
           <span className="crumb">{label}</span>
           <div className="player">
             {me.role === "tech" && <ShiftToggle me={me} refresh={refreshMe} toast={toast} bump={() => setTick((t) => t + 1)} />}
-            <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
-              {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
-            </button>
+            <ThemePicker theme={theme} choose={choose} />
             <a className="hud-me" href="#/select" aria-label="사용자 바꾸기">
               <Avatar p={me} size="sm" />
               <b className="who">{me.name}</b>
@@ -226,19 +245,14 @@ function ShiftToggle({ me, refresh, toast, bump }: { me: Person; refresh: () => 
   );
 }
 
-function Select({ people, pick, theme, flip }: { people: Person[]; pick: (id: number) => void; theme: string; flip: () => void }) {
+function Select({ people, pick, theme, choose }: { people: Person[]; pick: (id: number) => void; theme: string; choose: (t: string) => void }) {
   const groups: Person["role"][] = ["employee", "tech", "admin"];
   return (
     <div className="select-screen">
       <div className="select-box fx-rise">
         <div className="row between">
-          <div className="brand">
-            <span className="mark" aria-hidden="true">IT</span>
-            <b>ITOC</b>
-          </div>
-          <button className="icon-btn" onClick={flip} aria-label={theme === "dark" ? "밝은 테마" : "어두운 테마"}>
-            {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-          </button>
+          <div className="brand"><Lockup /></div>
+          <ThemePicker theme={theme} choose={choose} />
         </div>
         <h1>사용자 선택</h1>
         <div className="roles">
@@ -268,7 +282,7 @@ function Locked({ error }: { error: ApiError }) {
   return (
     <div className="select-screen">
       <section className="panel glow role locked-box">
-        <span className="eyebrow">ITOC</span>
+        <span className="eyebrow">PIOC</span>
         <h1>{error.locked ? "입장 토큰이 필요합니다" : "서버에 연결할 수 없습니다"}</h1>
         <p className="muted">{error.locked ? "./run.sh 가 출력한 입장 주소로 열어 주세요." : error.message}</p>
       </section>

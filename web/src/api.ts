@@ -38,7 +38,7 @@ async function call(method: string, url: string, body?: unknown, signal?: AbortS
     });
   } catch {
     if (!signal?.aborted) setLink("down");
-    throw new ApiError("ITOC 서버에 닿지 않습니다. 오프라인이거나 ./run.sh 가 꺼져 있습니다.", 0);
+    throw new ApiError("PIOC 서버에 닿지 않습니다. 오프라인이거나 ./run.sh 가 꺼져 있습니다.", 0);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", leave);
