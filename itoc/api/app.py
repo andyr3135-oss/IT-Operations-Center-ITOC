@@ -314,6 +314,19 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     async def settings(request: Request):
         return desk.update_settings(me(request), await request.json())
 
+    @app.get("/api/holidays")
+    def holidays(request: Request):
+        return {"items": desk.holidays(me(request))}
+
+    @app.post("/api/holidays")
+    async def holiday_add(request: Request):
+        u, b = me(request), await request.json()
+        return desk.add_holidays(u, b.get("first"), b.get("last"), b.get("name"))
+
+    @app.post("/api/holidays/{day}/remove")
+    def holiday_remove(request: Request, day: str):
+        return desk.remove_holiday(me(request), day)
+
     @app.post("/api/admin/simulate")
     async def simulate(request: Request):
         u, b = me(request), await request.json()

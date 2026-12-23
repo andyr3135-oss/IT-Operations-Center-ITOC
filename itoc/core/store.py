@@ -51,6 +51,7 @@ create table if not exists attachments(
 create table if not exists audit(
   id integer primary key, user_id integer, ticket_id integer, action text not null,
   detail text default '', at text not null);
+create table if not exists holidays(day text primary key, name text not null, by_user integer, at text not null);
 create table if not exists settings(key text primary key, value text not null);
 create table if not exists messages(id integer primary key autoincrement, user_id integer references users(id), body text not null default '',
   ticket_id integer references tickets(id), at text not null);

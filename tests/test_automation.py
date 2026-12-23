@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timedelta
 
 from itoc.core import similar
-from itoc.core.base import KST, add_weekday_hours, iso, weekday_time
+from itoc.core.base import KST, add_work_hours, iso, work_time
 from itoc.core.desk import Denied, Invalid
 from itoc.core.seed import OUTAGE, simulate_outage
 from tests.test_core import fresh, who
@@ -253,13 +253,13 @@ class Weekends(Waiting):
     def test_clock_stops_on_saturday_and_sunday(self):
         for start, hours, end in (((3, 10), 24, (4, 10)), ((4, 18), 24, (7, 18)), ((5, 9), 24, (8, 0)), ((6, 23, 59), 1, (7, 1)),
                                   ((4, 0), 24, (5, 0)), ((3, 12), 72, (8, 12)), ((4, 12), 24 * 10, (18, 12))):
-            got = add_weekday_hours(self.at(*start), hours)
+            got = add_work_hours(self.at(*start), hours)
             self.assertEqual(got, self.at(*end), (start, hours))
-            self.assertEqual(weekday_time(self.at(*start), got), timedelta(hours=hours))
+            self.assertEqual(work_time(self.at(*start), got), timedelta(hours=hours))
 
     def test_uses_korean_days_with_a_utc_clock(self):
         friday_utc = datetime.fromisoformat("2026-12-04T16:00:00+00:00")   # Saturday 01:00 in Korea
-        self.assertEqual(add_weekday_hours(friday_utc, 1), self.at(7, 1))
+        self.assertEqual(add_work_hours(friday_utc, 1), self.at(7, 1))
 
     def test_friday_evening_waits_until_monday_evening(self):
         self.clock.t = self.at(4, 18)
@@ -282,6 +282,70 @@ class Weekends(Waiting):
         tech = self.d.user(self.d.ticket(tid)["assignee_id"])
         self.d.act(tech, tid, "start"); self.d.act(tech, tid, "hold", {"note": "화면을 보내 주세요"})
         self.assertEqual(datetime.fromisoformat(self.d.ticket(tid)["hold_due"]), self.at(9, 12))
+
+
+class Holidays(Waiting):
+    """2026-12-24 is a Thursday, 12-25 a Friday."""
+    at = staticmethod(Weekends.at)
+
+    def due(self, tid, col="confirm_due"):
+        return datetime.fromisoformat(self.d.ticket(tid)[col])
+
+    def test_day_off_moves_new_and_waiting_deadlines(self):
+        self.clock.t = self.at(24, 15)
+        a = self.solved()
+        self.assertEqual(self.due(a), self.at(25, 15))
+        self.assertEqual(self.d.add_holidays(self.gm, "2026-12-25", None, "성탄절")["moved"], 1)
+        b = self.solved()
+        self.assertEqual((self.due(a), self.due(b)), (self.at(28, 15), self.at(28, 15)))
+        self.clock.t = self.at(25, 16); self.d.tick()
+        self.assertEqual(self.status(a), "resolved")
+        self.assertNotIn("reminder", self.kinds(a))
+        self.clock.t = self.at(28, 15); self.d.tick()
+        self.assertEqual((self.status(a), self.status(b)), ("closed", "closed"))
+
+    def test_registering_twice_or_irrelevant_days_moves_nothing(self):
+        self.clock.t = self.at(24, 15)
+        tid = self.solved()
+        self.d.add_holidays(self.gm, "2026-12-25", None, "성탄절")
+        self.assertEqual(self.d.add_holidays(self.gm, "2026-12-25", None, "크리스마스")["moved"], 0)
+        self.assertEqual(self.d.add_holidays(self.gm, "2026-12-26", None, "토요일")["moved"], 0)
+        self.assertEqual(self.d.add_holidays(self.gm, "2026-12-30", None, "나중")["moved"], 0)
+        self.assertEqual(self.due(tid), self.at(28, 15))
+        self.assertEqual([h["name"] for h in self.d.holidays(self.tech)], ["크리스마스", "토요일", "나중"])
+
+    def test_range_during_the_day_off_and_hold(self):
+        self.clock.t = self.at(24, 12)
+        tid = self.d.create(self.staff[0], "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)
+        tech = self.d.user(self.d.ticket(tid)["assignee_id"])
+        self.d.act(tech, tid, "start"); self.d.act(tech, tid, "hold", {"note": "화면을 보내 주세요"})
+        self.assertEqual(self.due(tid, "hold_due"), self.at(29, 12))
+        self.assertEqual(len(self.d.add_holidays(self.gm, "2026-12-24", "2026-12-28", "연말 휴무")["items"]), 5)
+        # noon to noon on the 29th held 12 h on the 24th; all of it now starts on the 29th
+        self.assertEqual(self.due(tid, "hold_due"), datetime(2027, 1, 1, 0, 0, tzinfo=KST))
+
+    def test_removing_keeps_promised_deadlines(self):
+        self.clock.t = self.at(24, 15)
+        self.d.add_holidays(self.gm, "2026-12-25", None, "성탄절")
+        a = self.solved()
+        self.assertEqual(self.d.remove_holiday(self.gm, "2026-12-25")["items"], [])
+        self.assertEqual((self.due(a), self.due(self.solved())), (self.at(28, 15), self.at(25, 15)))
+
+    def test_roles_and_bad_input(self):
+        self.clock.t = self.at(24, 15)
+        for u in (self.tech, self.staff[0]):
+            with self.assertRaises(Denied):
+                self.d.add_holidays(u, "2026-12-25", None, "성탄절")
+            with self.assertRaises(Denied):
+                self.d.remove_holiday(u, "2026-12-25")
+        for bad in (("2026-12-23", None, "지남"), ("2026-12-32", None, "없는 날"), ("", None, "빈 날"), (None, None, "없음"), (20261225, None, "숫자"),
+                    ("2026-12-25", "2026-12-24", "거꾸로"), ("2026-12-25", "2027-02-01", "너무 김"), ("2030-01-01", None, "너무 멂"),
+                    ("2026-12-25", None, " "), ("2026-12-25", None, "가" * 41)):
+            with self.assertRaises(Invalid, msg=str(bad)):
+                self.d.add_holidays(self.gm, *bad)
+        with self.assertRaises(Invalid):
+            self.d.remove_holiday(self.gm, "2026-12-25")
+        self.assertEqual(self.d.holidays(self.gm), [])
 
 
 class Drafts(Base):

@@ -56,6 +56,20 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/incidents/{iid}").status_code, 403)
         self.assertEqual(self.c.post(f"/api/incidents/{iid}/action", json={"action": "undo"}, headers=H).status_code, 403)
 
+    def test_holiday_roles(self):
+        from datetime import datetime, timedelta, timezone
+        day = (datetime.now(timezone.utc) + timedelta(days=20)).date().isoformat()
+        body = {"first": day, "name": "창립기념일"}
+        self.enter()
+        for login in ("minjun", "taeho"):
+            self.as_(login)
+            self.assertEqual(self.c.post("/api/holidays", json=body, headers=H).status_code, 403)
+        self.as_("gm")
+        self.assertEqual(self.c.post("/api/holidays", json=body).status_code, 403)  # no CSRF header
+        self.assertEqual(self.c.post("/api/holidays", json=body, headers=H).status_code, 200)
+        self.assertEqual(self.c.get("/api/holidays").json()["items"], [{"day": day, "name": "창립기념일"}])
+        self.assertEqual(self.c.post(f"/api/holidays/{day}/remove", headers=H).json()["items"], [])
+
     def test_guide_approval_roles(self):
         self.enter()
         body = {"category": "network", "title": "VPN 재접속", "steps": ["앱을 껐다 켭니다"]}

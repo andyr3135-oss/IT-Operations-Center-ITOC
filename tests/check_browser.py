@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import uvicorn
@@ -380,6 +381,20 @@ def main():
             pg.get_by_role("button", name="반복 문제 찾기").click()
             expect(pg.locator(".proposal", has_text="자동 초안")).to_contain_text("비슷한 요청 3건")
             pg.screenshot(path=str(out / "flow-guide-draft.png"), full_page=True)
+            # days off: a run of days is listed, one is removed, unsaved policy edits survive
+            pg.goto(base + "/#/policy")
+            threshold = pg.get_by_label("확신도 기준")
+            threshold.fill("0.6")
+            box2 = pg.locator(".panel", has=pg.get_by_role("heading", name="휴무일"))
+            day = [(datetime.now() + timedelta(days=n)).date().isoformat() for n in (30, 31)]
+            box2.get_by_label("시작일").fill(day[0])
+            box2.get_by_label("종료일").fill(day[1])
+            box2.get_by_label("이름").fill("가" * 40)  # longest name must fit at every width
+            box2.get_by_role("button", name="등록").click()
+            expect(box2.locator(".member")).to_have_count(2)
+            box2.locator(".member button").first.click()
+            expect(box2.locator(".member")).to_have_count(1)
+            expect(threshold).to_have_value("0.6")
             # a second outage stays open for the size checks
             pg.goto(base + "/#/control")
             for n in range(2):

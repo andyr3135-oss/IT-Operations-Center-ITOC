@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, BrainCircuit, Siren, Timer as Clock, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { Bot, BrainCircuit, CalendarOff, Plus, X, Siren, Timer as Clock, Check, Gauge, Power, Radar, SlidersHorizontal, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard, Suggestion } from "./incidents";
 import { ago, Avatar, Decision, Empty, Fill, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno } from "./ui";
@@ -213,6 +213,7 @@ export function Policy() {
         </div>
       </div>
       <div className="split">
+        <div className="stack">
         <Panel title="분야별 권한" icon={<SlidersHorizontal size={18} aria-hidden="true" />}>
           <div className="matrix" role="table" aria-label="분야별 배정 정책">
             <span className="h" />
@@ -243,6 +244,8 @@ export function Policy() {
             </div>
           </div>
         </Panel>
+        <Holidays />
+        </div>
         <div className="stack">
           <Panel title="확신도 기준" icon={<Gauge size={18} aria-hidden="true" />}>
             <div className="stack">
@@ -258,8 +261,8 @@ export function Policy() {
           <Panel title="자동 처리" icon={<Clock size={18} aria-hidden="true" />}>
             <div className="stack rules">
               {([
-                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료 (주말 제외)", "시간", 1, 336],
-                ["hold_hours", "보류 중 답이 없으면 자동 완료 (주말 제외)", "시간", 1, 720],
+                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료 (주말·휴무일 제외)", "시간", 1, 336],
+                ["hold_hours", "보류 중 답이 없으면 자동 완료 (주말·휴무일 제외)", "시간", 1, 720],
                 ["reopen_days", "완료 후 다시 열 수 있는 기간", "일", 0, 90],
                 ["incident_min", "같은 장애로 제안할 비슷한 요청", "건", 2, 20],
                 ["incident_minutes", "비슷한 요청을 모아 보는 시간", "분", 5, 1440],
@@ -293,6 +296,58 @@ export function Policy() {
         </div>
       </div>
     </>
+  );
+}
+
+const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+
+/** Days off stop the automatic-completion clock. Saved at once, apart from the policy form. */
+function Holidays() {
+  const app = useApp();
+  const [d, reload, err] = useLoad<{ items: { day: string; name: string }[] }>("holidays", () => api.get("/api/holidays"), []);
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (p: Promise<Json>, msg: (r: Json) => string) => {
+    setBusy(true);
+    try {
+      app.toast(msg(await p));
+      reload();
+      return true;
+    } catch (e) {
+      app.toast((e as Error).message, "bad");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="휴무일" icon={<CalendarOff size={18} aria-hidden="true" />}>
+      <div className="stack">
+        <form className="holiday-form" onSubmit={async (e) => {
+          e.preventDefault();
+          if (await run(api.post("/api/holidays", { first, last: last || null, name }),
+            (r) => (r.moved ? `휴무일을 등록하고 기다리는 요청 ${r.moved}건의 기한을 늘렸습니다.` : "휴무일을 등록했습니다."))) { setFirst(""); setLast(""); setName(""); }
+        }}>
+          <label className="field">시작일<input type="date" value={first} onChange={(e) => setFirst(e.target.value)} required /></label>
+          <label className="field">종료일 (여러 날일 때)<input type="date" value={last} min={first || undefined} onChange={(e) => setLast(e.target.value)} /></label>
+          <label className="field">이름<input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="예: 성탄절" /></label>
+          <button className="btn primary" disabled={busy || !first || !name.trim()}><Plus size={16} aria-hidden="true" />등록</button>
+        </form>
+        {!d ? <Loading err={err} /> : d.items.length === 0 ? <Empty>등록된 휴무일이 없습니다.</Empty> : (
+          <ul className="members holidays" aria-label="등록된 휴무일">
+            {d.items.map((h) => (
+              <li className="member" key={h.day}>
+                <span className="holiday"><b>{dayLabel(h.day)}</b><span className="muted">{h.name}</span></span>
+                <button className="icon-btn" disabled={busy} aria-label={`${dayLabel(h.day)} ${h.name} 삭제`}
+                  onClick={() => run(api.post(`/api/holidays/${h.day}/remove`), () => "휴무일을 지웠습니다. 이미 정해진 기한은 그대로입니다.")}><X size={14} aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Panel>
   );
 }
 
