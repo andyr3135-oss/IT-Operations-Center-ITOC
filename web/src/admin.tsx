@@ -16,6 +16,7 @@ export function Control() {
       app.bump();
     } catch (e) {
       app.toast((e as Error).message, "bad");
+      app.bump(); // refused often means the page is behind
     }
   };
   const acc = o.accuracy;
@@ -102,7 +103,7 @@ function ReviewItem({ q, run }: { q: Json; run: (p: Promise<Json>, m: string) =>
       <div className="review-bar">
         <span className="small"><Bot size={14} aria-hidden="true" /> {ai.why}</span>
         {sug ? (
-          <button className="btn small primary" onClick={() => run(api.post(`/api/tickets/${q.id}/approve`), `${sug.name} 님에게 배정했습니다.`)}>
+          <button className="btn small primary" onClick={() => run(api.post(`/api/tickets/${q.id}/approve`, { user_id: sug.user_id }), `${sug.name} 님에게 배정했습니다.`)}>
             <Check size={14} aria-hidden="true" />{sug.name} 승인 · {Math.round(sug.score * 100)}점
           </button>
         ) : (

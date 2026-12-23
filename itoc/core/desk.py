@@ -630,7 +630,8 @@ class Desk(Incidents, Upkeep, Duty):
         if t["status"] in ("resolved", "closed"):
             raise Invalid("이미 해결된 요청입니다.")
         status = "assigned" if t["status"] in ("new", "assigned") else t["status"]
-        self.store.update("tickets", tid, assignee_id=tech_id, assigned_by=by, status=status, updated=iso(self.now()))
+        with self.lock:   # an approval checks and assigns in one step
+            self.store.update("tickets", tid, assignee_id=tech_id, assigned_by=by, status=status, updated=iso(self.now()))
         self.event(tid, actor, "assigned", reason, to=tech_id, frm=t["assignee_id"], by=by)
 
     # -- admin control ------------------------------------------------------
@@ -642,14 +643,26 @@ class Desk(Incidents, Upkeep, Duty):
         if t and self.in_open_incident(t):
             raise Invalid("장애로 묶인 요청입니다. 장애 화면에서 한 번에 처리해 주세요.")
 
-    def approve(self, user, tid):
+    def approve(self, user, tid, seen):
+        """Give the ticket to the person the admin saw on the button (seen), or to
+        nobody: the suggestion may have changed since the page was loaded."""
         self.require(user, "admin")
-        t = self.ticket(tid)
-        self._on_its_own(t)
-        sug = (t["ai"] or {}).get("suggested")
-        if not sug:
-            raise Invalid("추천 담당자가 없습니다. 직접 고르세요.")
-        self.assign(tid, sug, "admin_approved", "관리자가 자동 추천을 승인했습니다.", user["id"])
+        with self.lock:
+            t = self.ticket(tid)
+            if not t:
+                raise Invalid("요청을 찾을 수 없습니다.")
+            self._on_its_own(t)
+            if t["status"] != "new":
+                raise Invalid("이미 처리된 요청입니다. 지금 상태를 확인해 주세요.")
+            sug = (t["ai"] or {}).get("suggested")
+            if not sug:
+                raise Invalid("추천 담당자가 없습니다. 직접 고르세요.")
+            if type(seen) is not int or seen != sug:
+                raise Invalid("그 사이 추천이 바뀌었습니다. 새 추천을 확인해 주세요.")
+            if not self.user(sug)["on_shift"]:
+                self.dispatch(tid, "off_shift")
+                raise Invalid("추천 담당자가 근무를 마쳐 다시 추천했습니다. 확인해 주세요.")
+            self.assign(tid, sug, "admin_approved", "관리자가 자동 추천을 승인했습니다.", user["id"])
 
     def override(self, user, tid, tech_id, reason):
         self.require(user, "admin")

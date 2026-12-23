@@ -1,4 +1,4 @@
-"""What the screen does when the server fails: gone, back again, restarted, a broken answer.
+"""What the screen does when the server fails: gone, back again, restarted, a broken answer, a changed suggestion.
 
 Run: python -m tests.check_stability
 """
@@ -67,14 +67,33 @@ def main():
         pg.goto(base + "/#/control")
         expect(pg.locator(".stats")).to_be_visible()
 
-        # 4) the server was started again: the page says so instead of standing still
+        # 4) the suggestion changes while an admin looks at it: the old button assigns nobody
+        desk = server.config.app.state.desk
+        emp, gm = desk.users("employee")[0], desk.users("admin")[0]
+        tid = desk.create(emp, "뭔가 이상해요 승인 확인", "그냥 좀 이상합니다", 1, 1)
+        old = desk.ticket(tid)["ai"]["suggested"]
+        pg = person("admin")
+        item = pg.locator(".review", has_text="승인 확인")
+        expect(item.get_by_role("button", name=desk.user(old)["name"])).to_be_visible()
+        desk.store.update("users", old, on_shift=0)
+        desk.dispatch(tid, "admin")
+        new = desk.ticket(tid)["ai"]["suggested"]
+        item.get_by_role("button", name=desk.user(old)["name"]).click()
+        expect(pg.locator(".toast.bad")).to_contain_text("추천이 바뀌었습니다")
+        assert desk.ticket(tid)["assignee_id"] is None, "본 적 없는 담당자에게 배정됨"
+        pg.screenshot(path=str(data / "approve.png"))
+        item.get_by_role("button", name=desk.user(new)["name"]).click()
+        expect(pg.locator(".toast", has_text=desk.user(new)["name"])).to_be_visible()
+        assert desk.ticket(tid)["assignee_id"] == new
+
+        # 5) the server was started again: the page says so instead of standing still
         pg = person("tech")
         sessions.clear()
         pg.goto(base + "/#/stats")
         expect(pg.get_by_role("heading", name="입장 토큰이 필요합니다")).to_be_visible()
         b.close()
     server.should_exit = True
-    print(f"OK · 끊김, 복구, 느린 응답, 화면 오류, 재시작 · 화면 {data}")
+    print(f"OK · 끊김, 복구, 느린 응답, 화면 오류, 바뀐 추천, 재시작 · 화면 {data}")
 
 
 if __name__ == "__main__":

@@ -81,6 +81,19 @@ class Api(unittest.TestCase):
         self.assertIn("immutable", self.c.get(name).headers["cache-control"])
         self.assertEqual(self.c.get("/").headers["cache-control"], "no-cache")
 
+    def test_approve_carries_the_person_seen(self):
+        self.enter()
+        self.as_("minjun")
+        t = self.c.post("/api/tickets", json={"title": "뭔가 이상해요", "body": "그냥 좀 이상합니다"}, headers=H).json()
+        url = f"/api/tickets/{t['id']}/approve"
+        self.assertEqual(self.c.post(url, json={"user_id": 1}, headers=H).status_code, 403)
+        self.as_("gm")
+        seen = self.app.state.desk.ticket(t["id"])["ai"]["suggested"]
+        self.assertEqual(self.c.post(url, headers=H).status_code, 400)   # a page from before this rule
+        self.assertEqual(self.c.post(url, json={"user_id": seen + 1000}, headers=H).status_code, 400)
+        r = self.c.post(url, json={"user_id": seen}, headers=H)
+        self.assertEqual((r.status_code, r.json()["assignee"]["id"]), (200, seen))
+
     def test_not_a_number_is_refused(self):
         self.enter()
         self.as_("gm")

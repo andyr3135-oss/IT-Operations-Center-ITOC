@@ -142,8 +142,50 @@ class Dispatch(unittest.TestCase):
         tid = self.d.create(self.emp, "뭔가 이상해요", "그냥 좀 이상합니다", 1, 1)
         t = self.d.ticket(tid)
         self.assertEqual((t["status"], t["ai"]["decision"]), ("new", "review"))
-        self.d.approve(self.gm, tid)
-        self.assertEqual(self.d.ticket(tid)["assigned_by"], "admin_approved")
+        self.d.approve(self.gm, tid, t["ai"]["suggested"])
+        t2 = self.d.ticket(tid)
+        self.assertEqual((t2["assigned_by"], t2["assignee_id"]), ("admin_approved", t["ai"]["suggested"]))
+
+    def waiting(self):
+        tid = self.d.create(self.emp, "뭔가 이상해요", "그냥 좀 이상합니다", 1, 1)
+        return tid, self.d.ticket(tid)["ai"]["suggested"]
+
+    def refused(self, tid, seen, words):
+        with self.assertRaises(Invalid) as e:
+            self.d.approve(self.gm, tid, seen)
+        self.assertIn(words, str(e.exception))
+
+    def test_approve_refuses_a_changed_suggestion(self):
+        tid, seen = self.waiting()
+        self.d.store.update("users", seen, on_shift=0)
+        self.d.dispatch(tid, "admin")
+        new = self.d.ticket(tid)["ai"]["suggested"]
+        self.assertNotEqual(new, seen)
+        self.refused(tid, seen, "추천이 바뀌었습니다")
+        self.assertEqual((self.d.ticket(tid)["status"], self.d.ticket(tid)["assignee_id"]), ("new", None))
+        self.d.approve(self.gm, tid, new)
+        self.assertEqual(self.d.ticket(tid)["assignee_id"], new)
+
+    def test_approve_does_not_replace_another_admins_choice(self):
+        tid, seen = self.waiting()
+        other = next(u["id"] for u in self.d.users("tech") if u["id"] != seen)
+        self.d.override(self.gm, tid, other, "직접 지정")
+        self.refused(tid, seen, "이미 처리된")
+        self.assertEqual(self.d.ticket(tid)["assignee_id"], other)
+
+    def test_approve_does_not_give_work_to_someone_who_left(self):
+        tid, seen = self.waiting()
+        self.d.update_tech(self.gm, seen, {"on_shift": False})
+        self.refused(tid, seen, "근무를 마쳐")
+        t = self.d.ticket(tid)
+        self.assertIsNone(t["assignee_id"])
+        self.assertNotEqual(t["ai"]["suggested"], seen)   # a fresh suggestion is ready
+
+    def test_approve_needs_to_say_who(self):
+        tid, seen = self.waiting()
+        for bad in (None, str(seen), True, 0):
+            self.refused(tid, bad, "추천")
+        self.assertEqual(self.d.ticket(tid)["status"], "new")
 
     def test_urgent_is_never_held_back(self):
         taeho = who(self.d, "taeho")["id"]

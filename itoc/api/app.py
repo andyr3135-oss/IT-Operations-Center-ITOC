@@ -155,9 +155,10 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
         return desk.act(me(request), tid, b.get("action", ""), b)
 
     @app.post("/api/tickets/{tid}/approve")
-    def approve(request: Request, tid: int):
-        u = me(request)
-        desk.approve(u, tid)
+    async def approve(request: Request, tid: int):
+        u, raw = me(request), await request.body()
+        b = await request.json() if raw else {}   # a page from an older build sends nothing
+        desk.approve(u, tid, b.get("user_id") if isinstance(b, dict) else None)
         return desk.view(desk.ticket(tid), u, detail=True)
 
     @app.post("/api/tickets/{tid}/assign")
