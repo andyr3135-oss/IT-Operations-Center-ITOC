@@ -1,5 +1,5 @@
 import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore, useRef } from "react";
-import { Bot, Camera, Clock, Hourglass, ImagePlus, Users, X } from "lucide-react";
+import { Bot, Camera, Clock, Hourglass, ImagePlus, Moon, Users, X } from "lucide-react";
 import type { Meta, Person, Ticket, Sla } from "./api";
 
 // ---- shared app context ------------------------------------------------------
@@ -102,19 +102,28 @@ function useClock(on: boolean) {
   }, () => clockNow);
 }
 
-/** Live countdown to the target time. */
+const workTime = (sec: number) => {
+  const m = Math.floor(Math.abs(sec) / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`;
+};
+
+/** Countdown to the target time. The server counts office hours; between two
+ *  loads it runs on here, and it stands still (moon) outside office hours. */
+const loadedAt = new WeakMap<Sla, number>();
 export function Timer({ sla, done }: { sla: Sla | null; done?: boolean }) {
-  useClock(!done && !!sla);
+  useClock(!done && !!sla?.running);
   if (!sla) return null;
-  const left = done ? sla.left : Math.round((new Date(sla.due).getTime() - Date.now()) / 1000);
-  const total = left / Math.max(0.001, 1 - sla.used) || 1;
-  const used = done ? sla.used : Math.min(1.5, 1 - left / Math.max(1, total));
-  const kind = left < 0 ? "bad" : used >= 0.75 ? "warn" : "ok";
+  if (!loadedAt.has(sla)) loadedAt.set(sla, Date.now());
+  const left = done || !sla.running ? sla.left : sla.left - (Date.now() - loadedAt.get(sla)!) / 1000;
+  const late = sla.breached || left < 0;
+  const used = late ? 1 : sla.total > 0 ? 1 - left / sla.total : 0;
+  const kind = late ? "bad" : used >= 0.75 ? "warn" : "ok";
+  const paused = !done && !sla.running;
   return (
-    <span className="row" title={`목표 시간 ${clock(sla.due)}`}>
+    <span className="row" title={`목표 시간 ${clock(sla.due)}${paused ? " · 업무 시간 외 멈춤" : ""}`}>
       <span className={`timer ${kind}`}>
-        <Hourglass size={13} aria-hidden="true" />
-        {done ? (sla.breached ? "목표 시간 초과 후 해결" : "목표 시간 안에 해결") : left < 0 ? `${duration(left)} 초과` : `${duration(left)} 남음`}
+        {paused ? <Moon size={13} role="img" aria-label="업무 시간 외 멈춤" /> : <Hourglass size={13} aria-hidden="true" />}
+        {done ? (sla.breached ? "목표 시간 초과 후 해결" : "목표 시간 안에 해결") : `${workTime(left)} ${late ? "초과" : "남음"}`}
       </span>
       {!done && (
         <span className={`slabar ${kind}`} aria-hidden="true"><Fill pct={used * 100} /></span>

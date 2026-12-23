@@ -22,6 +22,7 @@ from itoc.core.desk import MAX_PHOTO, MAX_PHOTOS, POLICIES, STATUSES, Denied, De
 from itoc.core.assign import DEFAULT_WEIGHTS, FACTOR_LABELS
 from itoc.core.career import MIN_STAGE
 from itoc.core.store import Store
+from itoc.core.base import WORK_END, WORK_START
 from itoc.core.triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 
 WEB = Path(__file__).resolve().parents[2] / "web" / "dist"
@@ -113,7 +114,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def meta():
         return {"categories": CATEGORIES, "ranks": RANKS, "codes": CODES, "hints": RANK_HINT, "sla_hours": SLA_HOURS,
                 "statuses": STATUSES, "policies": POLICIES, "factors": FACTOR_LABELS, "default_weights": DEFAULT_WEIGHTS,
-                "min_stage": MIN_STAGE, "max_photo": MAX_PHOTO, "max_photos": MAX_PHOTOS}
+                "work_hours": f"{WORK_START:%H:%M}~{WORK_END:%H:%M}", "min_stage": MIN_STAGE, "max_photo": MAX_PHOTO, "max_photos": MAX_PHOTOS}
 
     # -- quests -------------------------------------------------------------
     @app.post("/api/triage/preview")

@@ -1,9 +1,11 @@
 """Shared by the desk and its parts: errors, time helpers and status groups."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
-KST = timezone(timedelta(hours=9))   # weekends are Korean weekends, whatever the server clock
+KST = timezone(timedelta(hours=9))   # office hours are Korean, whatever the server clock
+WORK_START, WORK_END = time(8, 0), time(17, 30)
+WORKDAY = 9.5   # hours in one working day
 OPEN = ("new", "assigned", "in_progress", "on_hold")
 
 
@@ -29,29 +31,42 @@ def is_off(t: datetime, holidays=frozenset()) -> bool:
     return d.weekday() >= 5 or d.isoformat() in holidays
 
 
-def _midnight(t: datetime) -> datetime:
-    """The next midnight in Korea."""
-    return t.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+def is_working(t: datetime, holidays=frozenset()) -> bool:
+    k = t.astimezone(KST)
+    return not is_off(k, holidays) and WORK_START <= k.time() < WORK_END
+
+
+def _office(t: datetime, holidays):
+    """The office hours that are running at t, or the next ones, as (from, to)."""
+    k = t.astimezone(KST)
+    while is_off(k, holidays) or k.time() >= WORK_END:
+        k = datetime.combine(k.date() + timedelta(days=1), time(0), KST)
+    return max(k, datetime.combine(k.date(), WORK_START, KST)), datetime.combine(k.date(), WORK_END, KST)
+
+
+def next_working(t: datetime, holidays=frozenset()) -> datetime:
+    """t itself during office hours, otherwise the next opening."""
+    return _office(t, holidays)[0]
 
 
 def add_work_hours(start: datetime, hours: float, holidays=frozenset()) -> datetime:
-    """start plus hours, with the clock stopped on weekends and days off."""
+    """start plus hours, counting office hours only."""
     t, left = start, timedelta(hours=hours)
     while True:
-        end = _midnight(t)
-        if not is_off(t, holidays):
-            if left <= end - t:
-                return t + left
-            left -= end - t
-        t = end
+        a, b = _office(t, holidays)
+        if left <= b - a:
+            return a + left
+        left -= b - a
+        t = b
 
 
 def work_time(start: datetime, end: datetime, holidays=frozenset()) -> timedelta:
-    """Time between two moments without weekends and days off."""
+    """Office hours between two moments."""
     t, total = start, timedelta(0)
     while t < end:
-        stop = min(_midnight(t), end)
-        if not is_off(t, holidays):
-            total += stop - t
-        t = stop
+        a, b = _office(t, holidays)
+        if a >= end:
+            break
+        total += min(b, end) - a
+        t = b
     return total

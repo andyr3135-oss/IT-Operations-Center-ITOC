@@ -258,11 +258,11 @@ export function Policy() {
               </label>
             </div>
           </Panel>
-          <Panel title="자동 처리" icon={<Clock size={18} aria-hidden="true" />}>
+          <Panel title="자동 처리" icon={<Clock size={18} aria-hidden="true" />} actions={<span className="tag">평일 {meta.work_hours}</span>}>
             <div className="stack rules">
               {([
-                ["confirm_hours", "해결 보고 후 확인이 없으면 자동 완료 (주말·휴무일 제외)", "시간", 1, 336],
-                ["hold_hours", "보류 중 답이 없으면 자동 완료 (주말·휴무일 제외)", "시간", 1, 720],
+                ["confirm_days", "해결 보고 후 확인이 없으면 자동 완료", "근무일", 1, 10],
+                ["hold_days", "보류 중 답이 없으면 자동 완료", "근무일", 1, 20],
                 ["reopen_days", "완료 후 다시 열 수 있는 기간", "일", 0, 90],
                 ["incident_min", "같은 장애로 제안할 비슷한 요청", "건", 2, 20],
                 ["incident_minutes", "비슷한 요청을 모아 보는 시간", "분", 5, 1440],
@@ -328,7 +328,7 @@ function Holidays() {
         <form className="holiday-form" onSubmit={async (e) => {
           e.preventDefault();
           if (await run(api.post("/api/holidays", { first, last: last || null, name }),
-            (r) => (r.moved ? `휴무일을 등록하고 기다리는 요청 ${r.moved}건의 기한을 늘렸습니다.` : "휴무일을 등록했습니다."))) { setFirst(""); setLast(""); setName(""); }
+            (r) => (r.moved ? `휴무일을 등록하고 열린 요청 ${r.moved}건의 기한을 늘렸습니다.` : "휴무일을 등록했습니다."))) { setFirst(""); setLast(""); setName(""); }
         }}>
           <label className="field">시작일<input type="date" value={first} onChange={(e) => setFirst(e.target.value)} required /></label>
           <label className="field">종료일 (여러 날일 때)<input type="date" value={last} min={first || undefined} onChange={(e) => setLast(e.target.value)} /></label>

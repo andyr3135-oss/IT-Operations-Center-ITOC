@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 from . import similar
-from .base import KST, Invalid, add_work_hours, is_off, iso, parse, work_time
+from .base import KST, OPEN, WORKDAY, Invalid, add_work_hours, is_working, iso, parse, work_time
 
 LOOKBACK_DAYS = 90
 DRAFT_EVERY = timedelta(days=7)
@@ -16,31 +16,54 @@ BATCH = 600          # newest solved tickets that are compared
 class Upkeep:
     # -- waiting for the requester ------------------------------------------
     # The deadline is written when the wait starts, so changing the policy
-    # never closes tickets that were promised more time. Weekends and
-    # registered days off do not count.
+    # never closes tickets that were promised more time. Only office
+    # hours count: no nights, weekends or registered days off.
     def chase(self):
         s, off = self.settings(), self.days_off()
         now = self.now()
         for t in self.store.q("select * from tickets where status in ('resolved','on_hold')"):
             done = t["status"] == "resolved"
-            col, hours = ("confirm_due", s["confirm_hours"]) if done else ("hold_due", s["hold_hours"])
+            col, days = ("confirm_due", s["confirm_days"]) if done else ("hold_due", s["hold_days"])
             due = parse(t[col])
             if due is None:   # waiting since before this rule existed: full time from now
-                self.store.update("tickets", t["id"], **{col: iso(add_work_hours(now, hours, off))})
+                self.store.update("tickets", t["id"], **{col: iso(add_work_hours(now, days * WORKDAY, off))})
                 continue
             if now >= due:
                 self._auto_close(t, answered=done)
-            elif "reminded" not in (t["flags"] or []) and not is_off(now, off) and work_time(now, due, off) <= timedelta(hours=hours) / 2:
+            elif "reminded" not in (t["flags"] or []) and is_working(now, off) and work_time(now, due, off) <= timedelta(hours=days * WORKDAY) / 2:
                 d = due.astimezone(KST)
                 self.store.update("tickets", t["id"], flags=sorted({*(t["flags"] or []), "reminded"}))
                 self.event(t["id"], None, "reminder", f"{'해결되었는지 확인해' if done else '담당자의 질문에 답해'} 주세요. "
                                                      f"{d.month}월 {d.day}일 {d:%H:%M}까지 답이 없으면 자동으로 완료됩니다.")
 
     def days_off(self):
-        return frozenset(r["day"] for r in self.store.q("select day from holidays"))
+        off = self._off   # asked for every ticket on screen, so kept in memory
+        if off is None:
+            with self.lock:
+                off = self._off = frozenset(r["day"] for r in self.store.q("select day from holidays"))
+        return off
+
+    def office_hours_rule(self):
+        """Once, for data from before office hours: open tickets get the new target
+        time, and the old hour settings become working days."""
+        with self.lock:
+            if self.store.setting("office_hours"):
+                return
+            for old, new in (("confirm_hours", "confirm_days"), ("hold_hours", "hold_days")):
+                hours = self.store.setting(old)
+                if hours:
+                    self.store.put_setting(new, max(1, round(hours / 24)))
+                    self.store.x("delete from settings where key=?", (old,))
+            for t in self.store.q(f"select * from tickets where status in {OPEN} and rank!='S'"):
+                due = self.target(t["rank"], parse(t["sla_from"] or t["created"]))
+                if t["due"] is None or parse(due) > parse(t["due"]):
+                    s = self.sla({**t, "due": due})
+                    drop = (("warn",) if s["used"] < 0.75 else ()) + (() if s["breached"] else ("breach",))
+                    self.store.update("tickets", t["id"], due=due, flags=self._without(t, *drop))
+            self.store.put_setting("office_hours", True)
 
     def answer_by(self, setting):
-        return iso(add_work_hours(self.now(), self.settings()[setting], self.days_off()))
+        return iso(add_work_hours(self.now(), self.settings()[setting] * WORKDAY, self.days_off()))
 
     def holidays(self, user):
         self.require(user, "tech", "admin")
@@ -69,15 +92,22 @@ class Upkeep:
             for i in range((b - a).days + 1):
                 self.store.x("insert into holidays(day, name, by_user, at) values(?,?,?,?) on conflict(day) do update set name=excluded.name",
                              ((a + timedelta(days=i)).isoformat(), name, user["id"], iso(now)))
+            self._off = None
             after, moved = self.days_off(), 0
-            for t in self.store.q("select * from tickets where status in ('resolved','on_hold')"):
-                col = "confirm_due" if t["status"] == "resolved" else "hold_due"
-                due = parse(t[col])
-                if due is None or due <= now:
-                    continue
-                new = add_work_hours(now, work_time(now, due, before) / timedelta(hours=1), after)
-                if new > due:
-                    self.store.update("tickets", t["id"], **{col: iso(new)})
+            for t in self.store.q(f"select * from tickets where status='resolved' or status in {OPEN}"):
+                cols = ["confirm_due"] if t["status"] == "resolved" else ["hold_due"] if t["status"] == "on_hold" else []
+                if t["status"] != "resolved" and t["rank"] != "S":
+                    cols.append("due")
+                later = {}
+                for col in cols:
+                    due = parse(t[col])
+                    if due is None or due <= now:
+                        continue
+                    new = add_work_hours(now, work_time(now, due, before) / timedelta(hours=1), after)
+                    if new > due:
+                        later[col] = iso(new)
+                if later:
+                    self.store.update("tickets", t["id"], **later)
                     moved += 1
             self.audit(user, None, "holiday_added", f"{a}~{b} {name}, 기한 연장 {moved}건")
         return {"items": self.holidays(user), "moved": moved}
@@ -89,6 +119,7 @@ class Upkeep:
             if not self.store.one("select 1 from holidays where day=?", (day,)):
                 raise Invalid("등록된 휴무일이 아닙니다.")
             self.store.x("delete from holidays where day=?", (day,))
+            self._off = None
             self.audit(user, None, "holiday_removed", day)
         return {"items": self.holidays(user)}
 

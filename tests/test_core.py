@@ -52,6 +52,11 @@ class Triage(unittest.TestCase):
         for text, cat in cases.items():
             self.assertEqual(self.m.classify(text).category, cat, text)
 
+    def test_company_wide_outage_is_urgent(self):
+        for text, want in (("전사 서버 장애로 전원 접속 불가", "S"), ("회사 전체 인터넷이 안 됩니다", "S"), ("전 직원 메일이 안 됩니다", "S"),
+                           ("전사 공지 메일 문구 문의", "A"), ("방송 송전사 연락 불가", "B"), ("컴퓨터 전원이 안 됩니다", "A"), ("VPN 접속이 안 됩니다", "B")):
+            self.assertEqual(triage.rank(text, "network", 1, 1)[0], want, text)
+
     def test_vague_text_has_low_confidence(self):
         c = self.m.classify("뭔가 이상해요")
         self.assertLess(c.confidence, 0.45)
@@ -220,7 +225,7 @@ class QuestFlow(unittest.TestCase):
 
     def test_sla_flags_once(self):
         tid = self.d.create(self.emp, "VPN 접속이 안 됩니다", "재택 VPN 실패", 3, 1)  # B: 8h
-        self.clock.t += timedelta(hours=7)
+        self.clock.t += timedelta(hours=20, minutes=45)   # noon to 08:45: 6 h 15 min of office hours
         self.d.tick(); self.d.tick()
         self.clock.t += timedelta(hours=2)
         self.d.tick()

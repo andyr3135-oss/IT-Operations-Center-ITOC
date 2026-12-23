@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, Bot, Check, Plus, Send, Siren } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { go } from "./route";
-import { Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
+import { clock, Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio, TicketCard, uploadPhotos, useApp, useLoad } from "./ui";
 
 export function EmployeeHome() {
   const app = useApp();
@@ -162,7 +162,8 @@ export function NewRequest() {
                   <Prio r={pv.rank} full />
                   <div className="stack tight grow">
                     <b>{cls.label}</b>
-                    <span className="small muted">{pv.rank_hint} · 목표 {pv.sla_hours}시간 안에 처리</span>
+                    <span className="small muted">{pv.rank_hint} · {pv.rank === "S" ? "밤·휴일에도" : "업무 시간"} {pv.sla_hours}시간 안에 처리</span>
+                    {pv.starts && <span className="small"><b>{clock(pv.starts)}</b>부터 처리</span>}
                   </div>
                 </div>
                 <div className="stack tight">

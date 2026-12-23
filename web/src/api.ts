@@ -45,7 +45,7 @@ export interface Person {
   id: number; name: string; role: "employee" | "tech" | "admin"; dept: string; title: string; color: string;
   stage?: number; skills?: Record<string, number>; on_shift?: boolean; max_load?: number;
 }
-export interface Sla { due: string; left: number; used: number; breached: boolean }
+export interface Sla { due: string; total: number; running: boolean; left: number; used: number; breached: boolean }
 export interface Photo { id: number; name: string; mime: string; size: number; created: string; user_id: number; by?: string }
 export interface Ticket {
   id: number; title: string; category: string; category_label: string; rank: "S" | "A" | "B" | "C"; rank_label: string;
@@ -59,5 +59,5 @@ export interface Meta {
   categories: Record<string, string>; ranks: Record<string, string>; codes: Record<string, string>; hints: Record<string, string>;
   sla_hours: Record<string, number>; statuses: Record<string, string>; policies: Record<string, string>;
   factors: Record<string, string>; default_weights: Record<string, number>; min_stage: Record<string, number>;
-  max_photo: number; max_photos: number;
+  max_photo: number; max_photos: number; work_hours: string;
 }

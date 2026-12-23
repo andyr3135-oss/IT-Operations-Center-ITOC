@@ -5,8 +5,8 @@ import unittest
 from datetime import datetime, timedelta
 
 from itoc.core import similar
-from itoc.core.base import KST, add_work_hours, iso, work_time
-from itoc.core.desk import Denied, Invalid
+from itoc.core.base import KST, add_work_hours, is_working, iso, next_working, work_time
+from itoc.core.desk import Denied, Desk, Invalid
 from itoc.core.seed import OUTAGE, simulate_outage
 from tests.test_core import fresh, who
 
@@ -178,13 +178,13 @@ class Waiting(Base):
 
 
 class Completion(Waiting):
-    def test_completes_after_24_hours_with_one_reminder(self):
+    def test_completes_after_one_working_day_with_one_reminder(self):
         tid = self.solved()
-        self.go(hours=11); self.d.tick()
+        self.go(hours=4); self.d.tick()          # 16:00, 5.5 of 9.5 hours left
         self.assertNotIn("reminder", self.kinds(tid))
-        self.go(hours=2); self.d.tick(); self.d.tick()
+        self.go(hours=1); self.d.tick(); self.d.tick()
         self.assertEqual(self.kinds(tid).count("reminder"), 1)
-        self.go(hours=10, minutes=59); self.d.tick()
+        self.go(hours=18, minutes=59); self.d.tick()
         self.assertEqual(self.status(tid), "resolved")
         self.go(minutes=1); self.d.tick(); self.d.tick()
         t = self.d.ticket(tid)
@@ -228,12 +228,13 @@ class Completion(Waiting):
         self.assertEqual(self.d.performance(tech["id"], iso(self.clock.t - timedelta(days=9)))["resolved"], done)
 
     def test_policy_change_keeps_promised_deadline(self):
+        self.d.update_settings(self.gm, {"confirm_days": 3})
         a = self.solved()
-        self.d.update_settings(self.gm, {"confirm_hours": 1})
+        self.d.update_settings(self.gm, {"confirm_days": 1})
         b = self.solved()
-        self.go(hours=2); self.d.tick()
+        self.go(hours=24); self.d.tick()
         self.assertEqual((self.status(a), self.status(b)), ("resolved", "closed"))
-        for bad in ({"confirm_hours": 0}, {"confirm_hours": "24"}, {"hold_hours": 1.5}, {"incident_min": 1}, {"draft_min": True}):
+        for bad in ({"confirm_days": 0}, {"confirm_days": "1"}, {"hold_days": 1.5}, {"incident_min": 1}, {"draft_min": True}):
             with self.assertRaises(Invalid):
                 self.d.update_settings(self.gm, bad)
 
@@ -250,30 +251,34 @@ class Weekends(Waiting):
     """2026-12-04 is a Friday."""
     at = staticmethod(lambda day, h, m=0: datetime(2026, 12, day, h, m, tzinfo=KST))
 
-    def test_clock_stops_on_saturday_and_sunday(self):
-        for start, hours, end in (((3, 10), 24, (4, 10)), ((4, 18), 24, (7, 18)), ((5, 9), 24, (8, 0)), ((6, 23, 59), 1, (7, 1)),
-                                  ((4, 0), 24, (5, 0)), ((3, 12), 72, (8, 12)), ((4, 12), 24 * 10, (18, 12))):
+    def test_counts_office_hours_only(self):
+        for start, hours, end in (((3, 10), 4, (3, 14)), ((3, 15), 4, (4, 9, 30)), ((3, 15), 9.5, (4, 15)), ((3, 8), 9.5, (3, 17, 30)),
+                                  ((3, 7), 1, (3, 9)), ((3, 17, 30), 1, (4, 9)), ((3, 22), 9.5, (4, 17, 30)), ((4, 15), 9.5, (7, 15)),
+                                  ((5, 9), 1, (7, 9)), ((6, 23, 59), 1, (7, 9)), ((4, 12), 95, (18, 12))):
             got = add_work_hours(self.at(*start), hours)
             self.assertEqual(got, self.at(*end), (start, hours))
             self.assertEqual(work_time(self.at(*start), got), timedelta(hours=hours))
+        self.assertEqual(work_time(self.at(4, 17, 30), self.at(7, 8)), timedelta(0))
+        self.assertEqual([is_working(self.at(4, *t)) for t in ((7, 59), (8, 0), (17, 29), (17, 30))], [False, True, True, False])
+        self.assertEqual((next_working(self.at(4, 18)), next_working(self.at(4, 9))), (self.at(7, 8), self.at(4, 9)))
 
-    def test_uses_korean_days_with_a_utc_clock(self):
+    def test_uses_korean_hours_with_a_utc_clock(self):
         friday_utc = datetime.fromisoformat("2026-12-04T16:00:00+00:00")   # Saturday 01:00 in Korea
-        self.assertEqual(add_work_hours(friday_utc, 1), self.at(7, 1))
+        self.assertEqual(add_work_hours(friday_utc, 1), self.at(7, 9))
 
     def test_friday_evening_waits_until_monday_evening(self):
         self.clock.t = self.at(4, 18)
         tid = self.solved()
-        for when in (self.at(5, 18), self.at(6, 23)):
+        for when in (self.at(5, 18), self.at(6, 23), self.at(7, 7, 59), self.at(7, 12)):
             self.clock.t = when; self.d.tick()
             self.assertEqual(self.status(tid), "resolved")
             self.assertNotIn("reminder", self.kinds(tid))
-        self.clock.t = self.at(7, 7); self.d.tick()
+        self.clock.t = self.at(7, 13); self.d.tick()
         note = next(e["text"] for e in self.d.events(tid) if e["kind"] == "reminder")
-        self.assertIn("12월 7일 18:00까지", note)
-        self.clock.t = self.at(7, 17, 59); self.d.tick()
+        self.assertIn("12월 7일 17:30까지", note)
+        self.clock.t = self.at(7, 17, 29); self.d.tick()
         self.assertEqual(self.status(tid), "resolved")
-        self.clock.t = self.at(7, 18); self.d.tick()
+        self.clock.t = self.at(7, 17, 30); self.d.tick()
         self.assertEqual(self.status(tid), "closed")
 
     def test_hold_skips_the_weekend_too(self):
@@ -284,9 +289,90 @@ class Weekends(Waiting):
         self.assertEqual(datetime.fromisoformat(self.d.ticket(tid)["hold_due"]), self.at(9, 12))
 
 
+class OfficeHours(Waiting):
+    """Target times: P1 around the clock, the others 08:00-17:30."""
+    at = staticmethod(Weekends.at)
+
+    def due(self, tid):
+        return datetime.fromisoformat(self.d.ticket(tid)["due"])
+
+    def vpn(self, affected=1):
+        if affected > 1:
+            return self.d.create(self.staff[0], "전사 VPN 장애로 전원 접속 불가", "모든 사람이 업무를 못 합니다", 3, affected)
+        return self.d.create(self.staff[0], "VPN 접속이 안 됩니다", "재택에서 VPN 인증 실패합니다", 3, 1)   # P3: 8 hours
+
+    def test_night_counts_for_urgent_only(self):
+        self.clock.t = self.at(4, 22)     # Friday night
+        s, b = self.vpn(200), self.vpn()
+        self.assertEqual((self.d.ticket(s)["rank"], self.d.ticket(b)["rank"]), ("S", "B"))
+        self.assertEqual((self.due(s), self.due(b)), (self.at(4, 23), self.at(7, 16)))
+        self.clock.t = self.at(5, 12); self.d.tick()
+        self.assertIn("sla_breach", self.kinds(s)); self.assertNotIn("sla_warning", self.kinds(b))
+        x, y = self.d.sla(self.d.ticket(s)), self.d.sla(self.d.ticket(b))
+        self.assertEqual((x["left"], x["breached"], x["running"]), (-13 * 3600, True, True))
+        self.assertEqual((y["left"], y["used"], y["breached"], y["running"]), (8 * 3600, 0, False, False))
+        self.clock.t = self.at(7, 16, 30); self.d.tick()
+        y = self.d.sla(self.d.ticket(b))
+        self.assertEqual((y["left"], y["breached"], y["running"]), (-1800, True, True))
+        self.assertEqual(self.kinds(b).count("sla_breach"), 1)
+
+    def test_preview_says_when_work_starts(self):
+        self.clock.t = self.at(4, 22)
+        self.assertEqual(datetime.fromisoformat(self.d.preview("VPN 접속이 안 됩니다", "재택", 3, 1)["starts"]), self.at(7, 8))
+        self.assertIsNone(self.d.preview("전사 VPN 장애로 전원 접속 불가", "모든 사람이 업무를 못 합니다", 3, 200)["starts"])
+        self.clock.t = self.at(4, 10)
+        self.assertIsNone(self.d.preview("VPN 접속이 안 됩니다", "재택", 3, 1)["starts"])
+
+    def test_priority_change_switches_the_clock(self):
+        self.clock.t = self.at(4, 17)
+        tid = self.vpn()
+        self.d.reclassify(self.gm, tid, "network", "S", "")
+        self.assertEqual(self.due(tid), self.at(4, 18))
+        self.d.reclassify(self.gm, tid, "network", "A", "")
+        self.assertEqual(self.due(tid), self.at(7, 11, 30))
+
+    def test_day_off_moves_target_except_urgent(self):
+        self.clock.t = self.at(24, 16)
+        b, s = self.vpn(), self.vpn(200)
+        before = self.due(s)
+        self.d.add_holidays(self.gm, "2026-12-25", None, "성탄절")
+        self.assertEqual((self.due(b), self.due(s)), (self.at(28, 14, 30), before))
+        self.assertEqual(self.due(self.vpn()), self.at(28, 14, 30))
+
+    def test_average_time_leaves_out_the_night(self):
+        self.d.store.x("update tickets set status='closed', assignee_id=null")
+        self.clock.t = self.at(3, 17)
+        tid = self.vpn(); tech = self.d.user(self.d.ticket(tid)["assignee_id"])
+        self.d.act(tech, tid, "start")
+        self.clock.t = self.at(4, 9)
+        self.d.act(tech, tid, "resolve", {"solution": "처리했습니다"})
+        p = self.d.performance(tech["id"], iso(self.at(1, 0)))
+        self.assertEqual((p["avg_hours"], p["sla_rate"]), (1.5, 1.0))
+
+    def test_older_data_changes_once_and_only_gets_later(self):
+        self.clock.t = self.at(3, 17)
+        b, s = self.vpn(), self.vpn(200)
+        st, day = self.d.store, self.due(s)
+        st.x("delete from settings where key in ('office_hours','confirm_days','hold_days')")
+        st.put_setting("confirm_hours", 48); st.put_setting("hold_hours", 72)
+        st.update("tickets", b, due=iso(self.at(4, 1)), flags=["breach", "vip", "warn"])
+        self.clock.t = self.at(4, 8, 30)
+        d = Desk(st, self.clock)
+        self.assertEqual((self.due(b), self.due(s)), (self.at(4, 15, 30), day))
+        self.assertEqual(self.d.ticket(b)["flags"], ["vip"])
+        self.assertEqual((d.settings()["confirm_days"], d.settings()["hold_days"], st.setting("confirm_hours")), (2, 3, None))
+        st.update("tickets", b, due=iso(self.at(4, 9)))
+        Desk(st, self.clock)
+        self.assertEqual(self.due(b), self.at(4, 9))
+
+
 class Holidays(Waiting):
     """2026-12-24 is a Thursday, 12-25 a Friday."""
     at = staticmethod(Weekends.at)
+
+    def setUp(self):
+        super().setUp()
+        self.d.store.x("update tickets set status='closed', assignee_id=null")   # seeded at the real time: would count as moved
 
     def due(self, tid, col="confirm_due"):
         return datetime.fromisoformat(self.d.ticket(tid)[col])
@@ -321,8 +407,8 @@ class Holidays(Waiting):
         self.d.act(tech, tid, "start"); self.d.act(tech, tid, "hold", {"note": "화면을 보내 주세요"})
         self.assertEqual(self.due(tid, "hold_due"), self.at(29, 12))
         self.assertEqual(len(self.d.add_holidays(self.gm, "2026-12-24", "2026-12-28", "연말 휴무")["items"]), 5)
-        # noon to noon on the 29th held 12 h on the 24th; all of it now starts on the 29th
-        self.assertEqual(self.due(tid, "hold_due"), datetime(2027, 1, 1, 0, 0, tzinfo=KST))
+        # three working days, none of them used yet, now start on the 29th
+        self.assertEqual(self.due(tid, "hold_due"), self.at(31, 17, 30))
 
     def test_removing_keeps_promised_deadlines(self):
         self.clock.t = self.at(24, 15)

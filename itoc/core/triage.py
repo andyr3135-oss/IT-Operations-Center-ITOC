@@ -187,6 +187,10 @@ class Model:
         return Classification(best, probs[0][1], probs[:3], evidence)
 
 
+# With a blocked-work word these mean P1, the only priority that runs at night.
+COMPANY = ("전사", "회사 전체", "전 직원", "전직원", "모든 직원")
+
+
 def rank(text: str, category: str, urgency: int, affected: int) -> tuple[str, list[str]]:
     """Rule-based rank with the reasons that raised it."""
     t = text or ""
@@ -209,6 +213,9 @@ def rank(text: str, category: str, urgency: int, affected: int) -> tuple[str, li
     team = [w for w in TEAM if has_word(t, w)]
     if team or affected >= 5:
         at_least("A", f"여러 사람에게 영향 ({team[0] if team else f'{affected}명'})")
+    everyone = [w for w in COMPANY if has_word(t, w)]
+    if everyone and hit:
+        at_least("S", f"회사 전체의 업무가 막힘 ‘{everyone[0]}’")
     if affected >= 20:
         at_least("S", f"영향 인원 {affected}명")
     live = [w for w in LIVE if has_word(t, w)]

@@ -395,6 +395,26 @@ def main():
             box2.locator(".member button").first.click()
             expect(box2.locator(".member")).to_have_count(1)
             expect(threshold).to_have_value("0.6")
+            # Friday 22:00: only P1 keeps running (a past date, so the watcher closes nothing)
+            real = desk.clock
+            desk.clock = lambda: datetime.fromisoformat("2026-12-04T22:00:00+09:00")
+            try:
+                become(pg, "employee")
+                pg.goto(base + "/#/new")
+                pg.get_by_label("제목").fill("VPN 접속이 안 됩니다")
+                expect(pg.get_by_text("부터 처리")).to_contain_text("12. 7.")
+                expect(pg.get_by_text("업무 시간 8시간 안에 처리")).to_be_visible()
+                pg.screenshot(path=str(out / "flow-night-report.png"), full_page=True)
+                pg.get_by_label("제목").fill("전사 서버 장애로 전원 접속 불가")
+                expect(pg.get_by_text("밤·휴일에도 1시간 안에 처리")).to_be_visible()
+                expect(pg.get_by_text("부터 처리")).to_have_count(0)
+                become(pg, "admin")
+                pg.goto(base + "/#/all")
+                expect(pg.get_by_role("img", name="업무 시간 외 멈춤").first).to_be_visible()
+                pg.screenshot(path=str(out / "flow-night-tickets.png"), full_page=True)
+            finally:
+                desk.clock = real
+            become(pg, "admin")
             # a second outage stays open for the size checks
             pg.goto(base + "/#/control")
             for n in range(2):

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import assign, career, triage
-from .base import OPEN, Denied, Invalid, iso, parse
+from .base import OPEN, Denied, Invalid, add_work_hours, is_working, iso, next_working, parse, work_time
 from .incidents import Incidents
 from .store import Store
 from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
@@ -34,15 +34,15 @@ DEFAULT_SETTINGS = {
     "policies": {c: "auto" for c in CATEGORIES},
     "review_ranks": [],                      # ranks an admin always approves, e.g. ["S"]
     "reassign_off_shift": True,
-    "confirm_hours": 24,                     # solved, no answer: complete by itself
-    "hold_hours": 72,                        # question to the requester, no answer
+    "confirm_days": 1,                       # solved, no answer: complete by itself (working days)
+    "hold_days": 3,                          # question to the requester, no answer (working days)
     "reopen_days": 7,                        # a completed ticket can be opened again
     "incident_min": 3,                       # similar reports that suggest one outage
     "incident_minutes": 60,                  # ... within this time
     "draft_auto": True,                      # weekly guide drafts from repeated problems
     "draft_min": 3,
 }
-LIMITS = {"confirm_hours": (1, 336, "해결 확인 기한"), "hold_hours": (1, 720, "보류 답변 기한"), "reopen_days": (0, 90, "다시 열기 기간"),
+LIMITS = {"confirm_days": (1, 10, "해결 확인 기한"), "hold_days": (1, 20, "보류 답변 기한"), "reopen_days": (0, 90, "다시 열기 기간"),
           "incident_min": (2, 20, "장애 제안 건수"), "incident_minutes": (5, 1440, "장애 제안 시간"), "draft_min": (2, 20, "가이드 초안 건수")}
 
 
@@ -72,7 +72,7 @@ LIST_SQL = """select id, title, category, rank, status, urgency, affected, creat
   json_extract(ai, '$.classification.category') ai_cat, json_extract(ai, '$.summary') ai_summary,
   (select count(*) from attachments a where a.ticket_id = tickets.id) photos
   from tickets"""
-SLA_SQL = "select id, created, sla_from, due, resolved, flags from tickets"
+SLA_SQL = "select id, rank, created, sla_from, due, resolved, flags from tickets"
 REVIEW_SQL = LIST_SQL.replace("\n  from tickets", ", ai\n  from tickets")
 PRIORITY_ORDER = "case rank when 'S' then 0 when 'A' then 1 when 'B' then 2 else 3 end"
 SHOW_MAX = 50   # queue cards on the overview; the counts still cover everything
@@ -84,9 +84,11 @@ class Desk(Incidents, Upkeep):
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.lock = threading.RLock()
         self._model = None
+        self._off = None
         for k, v in DEFAULT_SETTINGS.items():
             if store.setting(k) is None:
                 store.put_setting(k, v)
+        self.office_hours_rule()
 
     def now(self) -> datetime:
         return self.clock()
@@ -170,16 +172,27 @@ class Desk(Incidents, Upkeep):
     def can_see(self, user, t):
         return user["role"] in ("tech", "admin") or t["requester_id"] == user["id"]
 
+    # P1 is counted around the clock, everything else in office hours only.
+    def target(self, rank, start):
+        hours = SLA_HOURS[rank]
+        return iso(start + timedelta(hours=hours) if rank == "S" else add_work_hours(start, hours, self.days_off()))
+
+    def span(self, t, start, end):
+        """Seconds that count between two moments for this ticket."""
+        return ((end - start) if t["rank"] == "S" else work_time(start, end, self.days_off())).total_seconds()
+
     def sla(self, t):
         """Remaining seconds and share of the promised time used."""
         due, created = parse(t["due"]), parse(t["sla_from"] or t["created"])
         end = parse(t["resolved"]) or self.now()
         if not due:
             return None
-        total = (due - created).total_seconds()
-        used = (end - created).total_seconds()
-        return {"due": t["due"], "left": round((due - end).total_seconds()), "used": round(min(used / total, 9), 3) if total else 1,
-                "breached": end > due}
+        late = end > due
+        total = self.span(t, created, due)
+        left = -self.span(t, due, end) if late else self.span(t, end, due)
+        return {"due": t["due"], "left": round(left), "total": round(total),
+                "used": round(min(max(1 - left / total, 0), 9), 3) if total > 0 else float(late),
+                "breached": late, "running": t["rank"] == "S" or is_working(self.now(), self.days_off())}
 
     def view(self, t, user, detail=False, people=None):
         get = people.get if people is not None else self.user
@@ -468,9 +481,11 @@ class Desk(Incidents, Upkeep):
         text = f"{title} {body}"
         c = self.model().classify(text)
         r, why = triage.rank(text, c.category, int(urgency), int(affected))
+        off = self.days_off()
         return {"classification": c.as_dict(), "rank": r, "rank_label": RANKS[r], "rank_code": CODES[r],
                 "rank_hint": RANK_HINT[r], "rank_reasons": why,
-                "sla_hours": SLA_HOURS[r], "guides": self.guides(c.category, text, 3),
+                "sla_hours": SLA_HOURS[r], "starts": None if r == "S" or is_working(self.now(), off) else iso(next_working(self.now(), off)),
+                "guides": self.guides(c.category, text, 3),
                 "clear": c.confidence >= 0.6 and len(body) >= 15}
 
     def create(self, user, title, body, urgency=1, affected=1, incident_id=None):
@@ -507,7 +522,7 @@ class Desk(Incidents, Upkeep):
         tid = self.store.insert(
             "tickets", title=title, body=body, category=p["classification"]["category"], rank=p["rank"], status="new",
             urgency=urgency, affected=affected, requester_id=user["id"], created=iso(now), updated=iso(now),
-            due=iso(now + timedelta(hours=SLA_HOURS[p["rank"]])),
+            due=self.target(p["rank"], now),
             ai={"classification": p["classification"], "rank_reasons": p["rank_reasons"]})
         self.event(tid, user["id"], "created", "요청을 접수했습니다.")
         return tid
@@ -594,8 +609,8 @@ class Desk(Incidents, Upkeep):
         t = self.ticket(tid)
         if (category, rank) == (t["category"], t["rank"]):
             return
-        due = parse(t["created"]) + timedelta(hours=SLA_HOURS[rank])
-        self.store.update("tickets", tid, category=category, rank=rank, due=iso(due), updated=iso(self.now()))
+        due = self.target(rank, parse(t["sla_from"] or t["created"]))
+        self.store.update("tickets", tid, category=category, rank=rank, due=due, updated=iso(self.now()))
         self.event(tid, user["id"], "reclassified", (reason or "").strip()[:200],
                    frm=[t["category"], t["rank"]], to=[category, rank])
         if category != t["category"]:
@@ -695,7 +710,7 @@ class Desk(Incidents, Upkeep):
 
     def mark_resolved(self, t, user, sol):
         now = self.now()
-        due = self.answer_by("confirm_hours")
+        due = self.answer_by("confirm_days")
         self.store.update("tickets", t["id"], status="resolved", resolved=iso(now), solution=sol, updated=iso(now),
                           confirm_due=due, hold_due=None, flags=self._without(t, "reminded"))
         self.event(t["id"], user["id"], "resolved", sol)
@@ -741,7 +756,7 @@ class Desk(Incidents, Upkeep):
             if not note:
                 raise Invalid("요청자에게 무엇이 필요한지 적어 주세요.")
             self.store.update("tickets", tid, status="on_hold", updated=now, flags=self._without(t, "reminded"),
-                              hold_due=self.answer_by("hold_hours"))
+                              hold_due=self.answer_by("hold_days"))
             self.event(tid, user["id"], "hold", note[:500])
         elif action == "resolve":
             if not mine or t["status"] not in ("in_progress", "on_hold"):
@@ -772,7 +787,7 @@ class Desk(Incidents, Upkeep):
                 raise Invalid("무엇이 아직 안 되는지 적어 주세요.")
             again = {}
             if t["status"] == "closed":   # days later: a fresh target time, not an instant breach
-                again = {"sla_from": now, "due": iso(self.now() + timedelta(hours=SLA_HOURS[t["rank"]])), "closed": None, "rating": None}
+                again = {"sla_from": now, "due": self.target(t["rank"], self.now()), "closed": None, "rating": None}
             drop = ("reminded", "auto_closed", "no_reply") + (("warn", "breach") if again else ())
             self.store.update("tickets", tid, status="in_progress", resolved=None, reopen_count=t["reopen_count"] + 1, updated=now,
                               confirm_due=None, flags=self._without(t, *drop), **again)
@@ -813,7 +828,7 @@ class Desk(Incidents, Upkeep):
         done = [t for t in rows if t["status"] in ("resolved", "closed") and "no_reply" not in (t["flags"] or [])]
         within = [t for t in done if not self.sla(t)["breached"]]
         rated = [t["rating"] for t in done if t["rating"]]
-        hours = [(parse(t["resolved"]) - parse(t["created"])).total_seconds() / 3600 for t in done]
+        hours = [self.span(t, parse(t["created"]), parse(t["resolved"])) / 3600 for t in done]
         open_rows = self.store.q(f"select * from tickets where assignee_id=? and status in {OPEN}", (uid,))
         return {
             "resolved": len(done),
