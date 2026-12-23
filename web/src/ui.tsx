@@ -223,6 +223,15 @@ export const TicketCard = memo(function TicketCard({ q, show = "assignee", lite 
   );
 });
 
+/** Work in hand against the limit; urgent work can go past it. */
+export function Load({ open, max }: { open: number; max: number }) {
+  return (
+    <span className="load" role="img" aria-label={`처리 중 ${open}/${max}`}>
+      {Array.from({ length: Math.max(max, open) }, (_, i) => <i key={i} className={i >= open ? "" : i >= max ? "over" : open >= max ? "full" : "on"} />)}
+    </span>
+  );
+}
+
 /** Ticket number as printed on a desk ticket: #0012. */
 export const tno = (id: number) => `#${String(id).padStart(4, "0")}`;
 

@@ -6,7 +6,8 @@ Score = Σ weight × factor, each factor in 0..1:
   level    – may take this priority (P1 needs stage 5); above the minimum helps
   history  – share of this category among the quests they closed
   fairness – fewer quests handed out today than the busiest colleague
-Technicians who are off shift are never chosen automatically.
+Technicians who are off shift are never chosen automatically. A full
+technician is skipped too, except for P1: an urgent ticket never waits for room.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from . import career
 from .triage import CATEGORIES, CODES
 
 DEFAULT_WEIGHTS = {"skill": 0.40, "load": 0.25, "level": 0.15, "history": 0.10, "fairness": 0.10}
+URGENT = "S"  # P1
 FACTOR_LABELS = {"skill": "분야 숙련", "load": "여유 처리량", "level": "우선순위 적합", "history": "이 분야 처리 경험", "fairness": "오늘 배정 균형"}
 
 
@@ -57,10 +59,11 @@ def score(techs: list[dict], category: str, rank: str, weights: dict | None = No
                    f"숙련 {lv}단계" + (f" · {CODES[rank]} 처리 가능" if lv >= need else f" · {CODES[rank]}는 {need}단계부터")]
         if t["closed_by_cat"].get(category):
             reasons.append(f"이 분야 해결 {t['closed_by_cat'][category]}건")
-        eligible = bool(t["on_shift"]) and lv >= need and t["open"] < t["max_load"] and t["skills"].get(category, 0) > 0
+        full = t["open"] >= t["max_load"]
+        eligible = bool(t["on_shift"]) and lv >= need and (not full or rank == URGENT) and t["skills"].get(category, 0) > 0
         if not t["on_shift"]:
             reasons.append("근무 외")
-        elif t["open"] >= t["max_load"]:
+        elif full:
             reasons.append("처리량 가득")
         elif not t["skills"].get(category, 0):
             reasons.append("이 분야 담당 아님")

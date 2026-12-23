@@ -13,6 +13,9 @@ const EVENT_LABEL: Record<string, [string, string]> = {
   handoff: ["담당자 교대", "warn"], incident: ["장애 묶음", "warn"], notice: ["장애 안내", "warn"], reminder: ["답변 요청", "warn"], photo: ["사진 첨부", "me"],
 };
 
+// What a person wrote gets a box; what the system noted stays plain.
+const SAID = new Set(["comment", "hold", "resolved", "reopened", "override", "handoff", "notice"]);
+
 type After = (p: Promise<Json>, msg: string) => Promise<void>;
 
 export function TicketPage({ id }: { id: number }) {
@@ -88,7 +91,7 @@ export function TicketPage({ id }: { id: number }) {
             </div>
           </Panel>
           {q.solution && (
-            <Panel title="해결 내용" className="glow">
+            <Panel title="해결 내용">
               <div className="callout ok"><p className="pre">{q.solution}</p></div>
             </Panel>
           )}
@@ -98,7 +101,7 @@ export function TicketPage({ id }: { id: number }) {
               {(q.events || []).map((e: Json) => {
                 const [label, kind] = EVENT_LABEL[e.kind] || [e.kind, ""];
                 return (
-                  <li key={e.id}>
+                  <li key={e.id} className={SAID.has(e.kind) ? "said" : ""}>
                     <span className={`dot ${kind}`} aria-hidden="true" />
                     <div>
                       <div className="what"><b>{label}</b>{e.actor && <span className="muted"> · {e.actor}</span>}<time>{clock(e.at)}</time></div>
@@ -173,7 +176,7 @@ function AssigneeCard({ q }: { q: Ticket }) {
     );
   }
   return (
-    <Panel title="담당자" className="glow">
+    <Panel title="담당자">
       <div className="stack">
         <div className="row">
           <Avatar p={a} size="lg" />
@@ -215,7 +218,7 @@ function AiPanel({ q, after }: { q: Ticket; after: After }) {
   const wsum = Object.values((ai.weights || {}) as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
   const sugName = (ai.candidates || []).find((c: Json) => c.user_id === ai.suggested)?.name;
   return (
-    <Panel title="자동 분류·배정 근거" icon={<Bot size={18} aria-hidden="true" />} className="glow">
+    <Panel title="자동 분류·배정 근거" icon={<Bot size={18} aria-hidden="true" />}>
       <div className="stack">
         {ai.why && <div className="callout ai small">{ai.why}</div>}
         {cls && (

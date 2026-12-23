@@ -89,7 +89,10 @@ class Scoring(unittest.TestCase):
             self.tech(id=5, name="적임"),
         ], "network", "S")
         self.assertEqual(cands[0].name, "적임")
-        self.assertEqual([c.eligible for c in cands], [True, False, False, False, False])
+        self.assertEqual(cands[1].name, "만석")   # P1 does not wait for room
+        self.assertEqual([c.eligible for c in cands], [True, True, False, False, False])
+        for rank in "ABC":
+            self.assertFalse(assign.score([self.tech(open=4)], "network", rank)[0].eligible, rank)
 
     def test_weights_change_order(self):
         techs = [self.tech(id=1, name="숙련", skills={"network": 5}, open=3),
@@ -131,6 +134,32 @@ class Dispatch(unittest.TestCase):
         self.assertEqual((t["status"], t["ai"]["decision"]), ("new", "review"))
         self.d.approve(self.gm, tid)
         self.assertEqual(self.d.ticket(tid)["assigned_by"], "admin_approved")
+
+    def test_urgent_is_never_held_back(self):
+        taeho = who(self.d, "taeho")["id"]
+        self.d.store.update("users", taeho, max_load=0)   # full
+        self.d.update_settings(self.gm, {"threshold": 0.95, "policies": {"security": "review"}})
+        new = lambda title, body, urgency: self.d.ticket(self.d.create(self.emp, title, body, urgency, 1))
+        t = new("서버가 완전히 다운되고 외부 공격", "해킹 의심", 3)
+        self.assertEqual((t["rank"], t["category"]), ("S", "security"))
+        self.assertLess(t["ai"]["classification"]["confidence"], 0.95)
+        self.assertEqual((t["ai"]["decision"], t["assignee_id"], t["assigned_by"]), ("auto", taeho, "ai"))
+        self.assertIn("긴급", t["ai"]["why"])
+        # anything below P1 still waits
+        t = new("뭔가 이상해요", "그냥 좀 이상합니다", 1)
+        self.assertEqual((t["ai"]["decision"], t["assignee_id"]), ("review", None))
+        # the admin's own switches still hold P1
+        urgent = ("서버가 완전히 다운되고 외부 공격", "해킹 의심", 3)
+        for patch, back, want in (({"review_ranks": ["S"]}, {"review_ranks": []}, "review"),
+                                  ({"policies": {"security": "manual"}}, {"policies": {"security": "auto"}}, "manual"),
+                                  ({"ai_enabled": False}, {"ai_enabled": True}, "paused")):
+            self.d.update_settings(self.gm, patch)
+            t = new(*urgent)
+            self.assertEqual((t["ai"]["decision"], t["assignee_id"]), (want, None))
+            self.d.update_settings(self.gm, back)
+        # nobody on shift: an admin has to decide
+        self.d.store.update("users", taeho, on_shift=0)
+        self.assertEqual(new(*urgent)["ai"]["decision"], "review")
 
     def test_kill_switch_and_policies(self):
         self.d.update_settings(self.gm, {"ai_enabled": False})

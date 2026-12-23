@@ -549,19 +549,27 @@ class Desk(Incidents, Upkeep):
         t = self.ticket(tid)
         s = self.settings()
         cls = (t["ai"] or {}).get("classification") or self.model().classify(t["title"] + " " + t["body"]).as_dict()
-        cands = assign.score(self.tech_stats(), t["category"], t["rank"], s["weights"])
+        stats = self.tech_stats()
+        cands = assign.score(stats, t["category"], t["rank"], s["weights"])
         top = next((c for c in cands if c.eligible), None)
         policy = s["policies"].get(t["category"], "auto")
+        # P1 is not held back by capacity, confidence or a category that asks for
+        # approval. "Always approve P1", "manual" and the off switch still hold.
+        urgent = t["rank"] == assign.URGENT
+        unsure = cls["confidence"] < s["threshold"] and t["category"] == cls["category"]
+        full = {u["id"] for u in stats if u["open"] >= u["max_load"]}
         if not s["ai_enabled"]:
             decision, why = "paused", "관리자가 자동 배정을 중지했습니다."
         elif policy == "manual":
             decision, why = "manual", f"{CATEGORIES[t['category']]}는 관리자가 직접 배정하도록 정해져 있습니다."
-        elif cls["confidence"] < s["threshold"] and t["category"] == cls["category"]:
+        elif unsure and not urgent:
             decision, why = "review", f"분야 판단 확신도 {cls['confidence']:.0%}가 기준 {s['threshold']:.0%}보다 낮습니다."
         elif top is None:
             decision, why = "review", "지금 배정할 수 있는 담당자가 없습니다(근무·처리량·숙련·분야)."
-        elif policy == "review" or t["rank"] in s["review_ranks"]:
-            decision, why = "review", ("이 분야는 관리자 승인 후 배정합니다." if policy == "review" else f"{CODES[t['rank']]}은 관리자 승인 후 배정합니다.")
+        elif (policy == "review" and not urgent) or t["rank"] in s["review_ranks"]:
+            decision, why = "review", ("이 분야는 관리자 승인 후 배정합니다." if policy == "review" and not urgent else f"{CODES[t['rank']]}은 관리자 승인 후 배정합니다.")
+        elif urgent and (unsure or policy == "review" or top.user_id in full):
+            decision, why = "auto", "긴급 요청이라 기다리지 않고 바로 배정했습니다."
         else:
             decision, why = "auto", "정책에 따라 점수가 가장 높은 담당자에게 자동 배정했습니다."
         summary = (f"{top.name} · {', '.join(top.reasons[:2])}" if top else "추천 담당자 없음")

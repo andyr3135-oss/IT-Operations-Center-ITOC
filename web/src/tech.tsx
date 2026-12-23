@@ -2,7 +2,7 @@ import { useState } from "react";
 import { BarChart3, ClipboardList, Inbox, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard } from "./incidents";
-import { Avatar, Empty, Loading, Panel, pct, TicketCard, useApp, useLoad, PageHead } from "./ui";
+import { Avatar, Empty, Load, Loading, Panel, pct, TicketCard, useApp, useLoad, PageHead } from "./ui";
 
 const ORDER = { S: 0, A: 1, B: 2, C: 3 } as const;
 const byUrgency = (a: Ticket, b: Ticket) => ORDER[a.rank] - ORDER[b.rank] || (a.sla?.left ?? 0) - (b.sla?.left ?? 0);
@@ -14,6 +14,7 @@ export function Board() {
   const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", () => api.get("/api/tickets?scope=board"), [app.tick]);
   const [inc] = useLoad<{ items: Incident[] }>("tech-incidents", () => api.get("/api/incidents"), [app.tick]);
   const [filter, setFilter] = useState("all");
+  const [wide] = useState(() => matchMedia("(min-width: 1181px)").matches); // the side column has room for the team list
   if (!mine || !board) return <Loading err={e1 || e2} />;
   const outages = (inc?.items || []).filter((i) => i.lead.id === me.id);
   const active = mine.items.filter((q) => !q.incident?.open && ["assigned", "in_progress", "on_hold"].includes(q.status)).sort(byUrgency);
@@ -25,9 +26,7 @@ export function Board() {
     <>
       <div className="pagehead">
         <h1>업무 보드<span className="count">{load}/{me.max_load}</span></h1>
-        <span className="load" aria-label={`처리 중 ${load}/${me.max_load}`}>
-          {Array.from({ length: me.max_load || 0 }, (_, i) => <i key={i} className={i < load ? (load >= (me.max_load || 0) ? "full" : "on") : ""} />)}
-        </span>
+        <Load open={load} max={me.max_load || 0} />
       </div>
       <div className="split">
         <div className="stack">
@@ -43,7 +42,15 @@ export function Board() {
               <div className="quests">{waiting.map((q) => <TicketCard key={q.id} q={q} show="requester" />)}</div>
             </Panel>
           )}
-          <details className="panel fold">
+        </div>
+        <div className="stack">
+          <Panel title="배정 대기" icon={<Inbox size={18} aria-hidden="true" />} className={open.length ? "glow" : ""}>
+            <div className="quests">
+              {open.map((q) => <TicketCard key={q.id} q={q} show="requester" />)}
+              {open.length === 0 && <Empty>모든 요청에 담당자가 있습니다.</Empty>}
+            </div>
+          </Panel>
+          <details className="panel fold" open={wide}>
             <summary><Users size={17} aria-hidden="true" />팀 요청<span className="count">{others.length}</span></summary>
             <div className="body stack">
               <div className="chips" role="group" aria-label="우선순위 필터">
@@ -58,12 +65,6 @@ export function Board() {
             </div>
           </details>
         </div>
-        <Panel title="배정 대기" icon={<Inbox size={18} aria-hidden="true" />} className={open.length ? "glow" : ""}>
-          <div className="quests">
-            {open.map((q) => <TicketCard key={q.id} q={q} show="requester" />)}
-            {open.length === 0 && <Empty>모든 요청에 담당자가 있습니다.</Empty>}
-          </div>
-        </Panel>
       </div>
     </>
   );

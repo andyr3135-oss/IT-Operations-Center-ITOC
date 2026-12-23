@@ -213,15 +213,32 @@ def main():
             expect(pg.get_by_text("자동 배정 중지")).to_be_visible()
             pg.screenshot(path=str(out / "flow-admin-paused.png"), full_page=True)
             sw.click()
-            expect(pg.get_by_text("자동 분류·배정 작동 중")).to_be_visible()
-            review = pg.locator(".review").first
+            expect(pg.get_by_text("자동 배정 켜짐")).to_be_visible()
+            expect(pg.get_by_text("자동 배정 중지")).to_have_count(0)
+            # an unclear request waits for the admin; a P1 goes to a full technician at once
+            desk = app_of(server).state.desk
+            asker = desk.users("employee")[0]
+            desk.create(asker, "뭔가 이상해요", "그냥 좀 이상합니다", 1, 1)
+            expert = next(u for u in desk.users("tech") if u["skills"].get("security") == 5)
+            desk.store.update("users", expert["id"], max_load=0)
+            hot = desk.ticket(desk.create(asker, "서버가 완전히 다운되고 외부 공격", "해킹 의심", 3, 1))
+            desk.store.update("users", expert["id"], max_load=expert["max_load"])
+            if hot["assignee_id"] != expert["id"]:
+                problems.append("가득 찬 담당자에게 P1이 배정되지 않음")
+            pg.reload()
+            review = pg.locator(".review", has_text="뭔가 이상해요").first
             expect(review).to_be_visible()
+            expect(review.locator(".t")).to_be_visible()
             review.get_by_role("button", name="승인").click()
             expect(pg.locator(".toast", has_text="님에게 배정했습니다.")).to_be_visible()
             pg.get_by_role("navigation", name="주 메뉴").first.get_by_role("link", name="설정").click()
             pg.locator(".matrix-row", has_text="보안 의심").get_by_text("승인").click()
             pg.get_by_role("button", name="저장").click()
             expect(pg.locator(".toast", has_text="설정을 저장했습니다")).to_be_visible()
+            # anywhere on a table row opens the request
+            pg.goto(base + "/#/all")
+            pg.locator("tr", has_text="뭔가 이상해요").locator("td").nth(2).click(force=True)  # lands on the link over the row
+            expect(pg.get_by_role("heading", name="뭔가 이상해요")).to_be_visible()
             pg.goto(base + "/#/control")
             pg.get_by_role("button", name="시연 요청 3건").click()
             expect(pg.locator(".toast", has_text="시연용 요청 3건이 접수되었습니다.")).to_be_visible()

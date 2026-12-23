@@ -190,7 +190,7 @@ export function IncidentPage({ id }: { id: number }) {
           <Panel title="장애 기록">
             <ol className="timeline">
               {i.notes!.map((n) => (
-                <li key={n.id}>
+                <li key={n.id} className={["notice", "resolved"].includes(n.kind) ? "said" : ""}>
                   <span className="dot" aria-hidden="true" />
                   <div>
                     <div className="what"><b>{NOTE[n.kind] || n.kind}</b>{n.user && <span className="muted"> · {n.user}</span>}<time>{clock(n.at)}</time></div>

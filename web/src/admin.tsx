@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { BellRing, Bot, Siren, Check, Power, Radar, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { BellRing, Siren, Check, Power, Radar, Sparkles, TriangleAlert, Users, Bot } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard, Suggestion } from "./incidents";
-import { Avatar, Empty, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno } from "./ui";
+import { Avatar, Empty, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno, Load, PageHead } from "./ui";
 
 export function Control() {
   const app = useApp();
@@ -25,38 +25,32 @@ export function Control() {
   const acc = o.accuracy;
   return (
     <>
-      <section className={`panel killswitch${s.ai_enabled ? " glow" : " off"}`}>
-        <div className="row">
-          <span className={`ai-core${s.ai_enabled ? " live" : ""}`} aria-hidden="true"><Bot size={26} /></span>
-          <div className="stack tight">
-            <h2>{s.ai_enabled ? "자동 분류·배정 작동 중" : "자동 배정 중지 · 새 요청은 관리자가 배정합니다"}</h2>
-            <span className="small muted">확신도 기준 {Math.round(s.threshold * 100)}% · 분류 학습 사례 {o.model.seed + (o.model.closed || 0) + (o.model.correction || 0)}건 (관리자 수정 {o.model.correction || 0})</span>
-          </div>
-        </div>
-        <div className="row">
-          <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { count: 3 }), "시연용 요청 3건이 접수되었습니다.")}>
-            <Sparkles size={14} aria-hidden="true" />시연 요청 3건
-          </button>
-          <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { outage: true }), "같은 장애를 신고하는 시연 요청이 접수되었습니다.")}>
-            <Siren size={14} aria-hidden="true" />시연 장애
-          </button>
-          <label className="switch">
-            <input type="checkbox" checked={s.ai_enabled} aria-label="자동 배정"
-              onChange={(e) => run(api.patch("/api/admin/settings", { ai_enabled: e.target.checked }), e.target.checked ? "자동 배정을 켰습니다." : "자동 배정을 멈췄습니다.")} />
-            <Power size={16} aria-hidden="true" />{s.ai_enabled ? "켜짐" : "꺼짐"}
-          </label>
-        </div>
-      </section>
+      <PageHead title="운영 현황">
+        <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { count: 3 }), "시연용 요청 3건이 접수되었습니다.")}>
+          <Sparkles size={14} aria-hidden="true" />시연 요청 3건
+        </button>
+        <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { outage: true }), "같은 장애를 신고하는 시연 요청이 접수되었습니다.")}>
+          <Siren size={14} aria-hidden="true" />시연 장애
+        </button>
+        <label className="switch power">
+          <input type="checkbox" checked={s.ai_enabled} aria-label="자동 배정"
+            onChange={(e) => run(api.patch("/api/admin/settings", { ai_enabled: e.target.checked }), e.target.checked ? "자동 배정을 켰습니다." : "자동 배정을 멈췄습니다.")} />
+          자동 배정 {s.ai_enabled ? "켜짐" : "꺼짐"}
+        </label>
+      </PageHead>
+      {!s.ai_enabled && (
+        <div className="callout bad notify-warn" role="status"><Power size={16} aria-hidden="true" /><b>자동 배정 중지 · 새 요청은 관리자가 배정합니다</b></div>
+      )}
 
       {o.notify && (o.notify.failed > 0 || !o.notify.ready) && (
         <a className="callout warn notify-warn" href="#/settings/alerts"><BellRing size={16} aria-hidden="true" />
           <b>{o.notify.failed > 0 ? `보내지 못한 알림 ${o.notify.failed}건` : "긴급 알림을 받을 메신저나 문자가 연결되지 않았습니다"}</b></a>
       )}
       <div className="stats">
-        <div className="stat stat-c"><small>처리 중 요청</small><b>{o.counts.open}</b></div>
-        <div className="stat stat-warn"><small>승인 대기</small><b>{o.counts.review}</b></div>
-        <div className="stat stat-warn"><small>목표 시간 임박</small><b>{o.counts.risk}</b></div>
-        <div className="stat stat-bad"><small>목표 시간 초과</small><b>{o.counts.breach}</b></div>
+        <div className={`stat stat-c${o.counts.open ? "" : " zero"}`}><small>처리 중 요청</small><b>{o.counts.open}</b></div>
+        <div className={`stat stat-warn${o.counts.review ? "" : " zero"}`}><small>승인 대기</small><b>{o.counts.review}</b></div>
+        <div className={`stat stat-warn${o.counts.risk ? "" : " zero"}`}><small>목표 시간 임박</small><b>{o.counts.risk}</b></div>
+        <div className={`stat stat-bad${o.counts.breach ? "" : " zero"}`}><small>목표 시간 초과</small><b>{o.counts.breach}</b></div>
         <div className="stat stat-ai"><small>자동 배정 유지율</small><b>{acc.kept == null ? "–" : `${Math.round(acc.kept * 100)}%`}</b></div>
       </div>
 
@@ -132,9 +126,7 @@ function Roster({ roster, run }: { roster: Json[]; run: (p: Promise<Json>, m: st
             <Avatar p={t} />
             <div className="grow stack tight">
               <b className="small">{t.name} <span className="tiny muted">숙련 {t.stage}단계</span></b>
-              <span className="load" aria-label={`진행 ${t.open}/${t.max_load}`}>
-                {Array.from({ length: t.max_load }, (_, i) => <i key={i} className={i < t.open ? (t.open >= t.max_load ? "full" : "on") : ""} />)}
-              </span>
+              <Load open={t.open} max={t.max_load} />
             </div>
             <label className="switch tiny">
               <input type="checkbox" checked={t.on_shift} aria-label={`${t.name} 근무`}
@@ -169,11 +161,11 @@ export function AllTickets() {
               {d.items.map((q) => (
                 <tr key={q.id}>
                   <td><Prio r={q.rank} /></td>
-                  <td><a href={`#/ticket/${q.id}`}><span className="mono faint">{tno(q.id)}</span> {q.title}</a></td>
+                  <td><a className="rowlink" href={`#/ticket/${q.id}`}><span className="mono faint">{tno(q.id)}</span> {q.title}</a></td>
                   <td className="hide-sm small">{q.category_label}</td>
                   <td><Status q={q} /></td>
-                  <td className="hide-sm small">{q.requester.name}</td>
-                  <td className="small">{q.assignee?.name || <span className="faint">–</span>}</td>
+                  <td className="hide-sm small nowrap">{q.requester.name}</td>
+                  <td className="small nowrap">{q.assignee?.name || <span className="faint">–</span>}</td>
                   <td className="hide-sm small">{({ ai: "자동", admin: "관리자", admin_approved: "추천·승인", self: "직접", incident: "장애 묶음", none: "–" } as Record<string, string>)[q.assigned_by] || q.assigned_by}</td>
                   <td className="hide-sm"><Timer sla={q.sla} done={["resolved", "closed"].includes(q.status)} /></td>
                 </tr>

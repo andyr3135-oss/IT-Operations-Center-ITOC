@@ -16,7 +16,7 @@ export function Settings({ tab }: { tab?: string }) {
 function Head({ here, children }: { here: string; children?: ReactNode }) {
   return (
     <>
-      <div className="pagehead"><h1>설정</h1>{children && <div className="row">{children}</div>}</div>
+      <div className={`pagehead${children ? " stay" : ""}`}><h1>설정</h1>{children && <div className="row">{children}</div>}</div>
       <nav className="subtabs" aria-label="설정 메뉴">
         {TABS.map(([k, label]) => <a key={k} href={`#/settings/${k}`} aria-current={k === here ? "page" : undefined}>{label}</a>)}
       </nav>
@@ -92,6 +92,7 @@ function Assign() {
                 </label>
               ))}
             </div>
+            {!s.review_ranks.includes("S") && <span className="tag bad">P1은 바로 배정</span>}
           </div>
         </Panel>
           <Panel title="자동 분류·배정 기록" icon={<BrainCircuit size={18} aria-hidden="true" />}>
@@ -160,7 +161,7 @@ function Assign() {
                   );
                 })}
               </div>
-              <div className="row small"><span className="tag">배정 변경 {acc.overrides}</span><span className="tag">분야 수정 {acc.corrections}</span></div>
+              <div className="row small"><span className="tag">배정 변경 {acc.overrides}</span><span className="tag">분야 수정 {acc.corrections}</span><span className="tag">학습 사례 {o.model.seed + (o.model.closed || 0) + (o.model.correction || 0)}</span></div>
             </div>
           </Panel>
         </div>
