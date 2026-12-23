@@ -28,7 +28,7 @@ function Head({ here, children }: { here: string; children?: ReactNode }) {
 /** A form over some of the saved settings; only those keys are sent back. */
 function useSettings(keys: string[]) {
   const app = useApp();
-  const [o, , err] = useLoad<Json>("overview", () => api.get("/api/admin/overview"), [app.tick]);
+  const [o, , err] = useLoad<Json>("overview", (sig) => api.get("/api/admin/overview", sig), [app.tick]);
   // Only what the admin touched is kept here, so fresh data arriving late
   // (the page first shows cached values) can never undo an edit.
   const [edits, setEdits] = useState<Json>({});
@@ -206,7 +206,7 @@ const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("ko
 /** Days off stop the automatic-completion clock. Saved at once, apart from the policy form. */
 function Holidays() {
   const app = useApp();
-  const [d, reload, err] = useLoad<{ items: { day: string; name: string }[] }>("holidays", () => api.get("/api/holidays"), []);
+  const [d, reload, err] = useLoad<{ items: { day: string; name: string }[] }>("holidays", (sig) => api.get("/api/holidays", sig), [app.tick]);
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
   const [name, setName] = useState("");

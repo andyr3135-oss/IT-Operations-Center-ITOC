@@ -23,7 +23,7 @@ export function Guides() {
     return () => clearTimeout(t);
   }, [q]);
   const [data, , err] = useLoad<{ items: Guide[] }>(`guides:${cat}:${qq}`,
-    () => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q: qq })}`), [cat, qq, app.tick]);
+    (sig) => api.get(`/api/guides?${new URLSearchParams({ ...(cat ? { category: cat } : {}), q: qq })}`, sig), [cat, qq, app.tick]);
 
   const run = async (p: Promise<Json>, msg: string) => {
     try {
@@ -111,7 +111,7 @@ function Published({ g, admin, run }: { g: Guide; admin: boolean; run: Run }) {
 /** Admin only: guides taken down, folded away until needed. */
 function Archived({ run }: { run: Run }) {
   const app = useApp();
-  const [data] = useLoad<{ items: Guide[] }>("guides-archived", () => api.get("/api/guides/archived"), [app.tick]);
+  const [data] = useLoad<{ items: Guide[] }>("guides-archived", (sig) => api.get("/api/guides/archived", sig), [app.tick]);
   if (!data?.items.length) return null;
   return (
     <details className="archived">
@@ -138,7 +138,7 @@ type Run = (p: Promise<Json>, msg: string) => Promise<boolean>;
 function Proposals({ run }: { run: Run }) {
   const app = useApp();
   const admin = app.me.role === "admin";
-  const [data, , err] = useLoad<{ items: Guide[] }>("guide-proposals", () => api.get("/api/guides/proposals"), [app.tick, app.guideTodo]);
+  const [data, , err] = useLoad<{ items: Guide[] }>("guide-proposals", (sig) => api.get("/api/guides/proposals", sig), [app.tick, app.guideTodo]);
   if (!data) return err ? <Loading err={err} /> : null;
   if (!data.items.length) return null;
   return (

@@ -15,7 +15,7 @@ const STATUS: Record<string, [string, string]> = {
 /** Where alerts go outside the app. Addresses and keys can be written, never read back. */
 export function NotifyPage() {
   const app = useApp();
-  const [v, reload, err] = useLoad<View>("notify", () => api.get("/api/notify"), [app.tick]);
+  const [v, reload, err] = useLoad<View>("notify", (sig) => api.get("/api/notify", sig), [app.tick]);
   const [url, setUrl] = useState("");
   const [sms, setSms] = useState({ key: "", secret: "", sender: "" });
   const [who, setWho] = useState("");

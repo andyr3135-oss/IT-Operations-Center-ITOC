@@ -357,6 +357,7 @@ details.fix summary { cursor: pointer; font-size: 14px; font-weight: 700; color:
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--surface); border: 1px solid var(--line2);
   border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-lg); animation: pop 160ms ease-out; }
 .chat-pop > .empty { grid-row: 2; }
+.chat-fault { position: fixed; right: 24px; bottom: 100px; z-index: 45; max-width: calc(100vw - 48px); }
 .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; background: var(--ink); color: var(--ink-text); border-bottom: 3px solid var(--signal); }
 .chat-head h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .chat-head .icon-btn { background: transparent; border-color: transparent; color: var(--ink-text); }

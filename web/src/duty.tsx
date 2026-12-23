@@ -13,7 +13,7 @@ const short = (d: string) => at(d).toLocaleDateString("ko-KR", { month: "numeric
 /** Who takes P1 outside office hours, four weeks ahead. Every change is saved at once. */
 export function DutyPlan() {
   const app = useApp();
-  const [d, reload, err] = useLoad<Plan>("duty", () => api.get("/api/duty"), [app.tick]);
+  const [d, reload, err] = useLoad<Plan>("duty", (sig) => api.get("/api/duty", sig), [app.tick]);
   const [picked, setPicked] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   if (!d) return <Loading err={err} />;

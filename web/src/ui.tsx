@@ -1,5 +1,6 @@
-import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore, useRef } from "react";
+import { Component, createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore, useRef } from "react";
 import { Bot, Camera, Clock, Hourglass, ImagePlus, Moon, Users, X } from "lucide-react";
+import { linkState } from "./api";
 import type { Meta, Person, Ticket, Sla } from "./api";
 
 // ---- shared app context ------------------------------------------------------
@@ -268,27 +269,60 @@ export const Empty = ({ children }: { children: ReactNode }) => <div className="
 const loadCache = new Map<string, unknown>();
 export const clearLoadCache = () => loadCache.clear();
 
-export function useLoad<T>(key: string, fn: () => Promise<T>, deps: unknown[]): [T | null, () => void, string] {
+/** Load a screen's data. A newer load or leaving the page cancels the request;
+ *  `every` refreshes on a timer, but never while an answer is still on its way. */
+export function useLoad<T>(key: string, fn: (signal: AbortSignal) => Promise<T>, deps: unknown[], every = 0): [T | null, () => void, string] {
   const [state, setState] = useState<{ key: string; data: T | null }>(() => ({ key, data: (loadCache.get(key) as T) ?? null }));
   const [err, setErr] = useState("");
   const [n, setN] = useState(0);
+  const busy = useRef(false);
   useEffect(() => {
     let live = true;
-    fn().then((d) => {
+    const stop = new AbortController();
+    busy.current = true;
+    fn(stop.signal).then((d) => {
       if (!live) return;
       loadCache.set(key, d);
       setState({ key, data: d }); setErr("");
-    }).catch((e) => live && setErr(String(e.message || e)));
-    return () => { live = false; };
+    }).catch((e) => {
+      // while the server is gone the page says so once, and loads again by itself
+      if (live) setErr(linkState.get() === "down" ? "" : String(e.message || e));
+    }).finally(() => { if (live) busy.current = false; });
+    return () => { live = false; stop.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ...deps, n]);
   const reload = useCallback(() => setN((x) => x + 1), []);
+  useEffect(() => {
+    if (!every) return;
+    const again = () => { if (!document.hidden && !busy.current) reload(); };
+    const t = setInterval(again, every);
+    document.addEventListener("visibilitychange", again);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", again); };
+  }, [every, reload]);
   const data = state.key === key ? state.data : ((loadCache.get(key) as T) ?? null);
   return [data, reload, data ? "" : err];
 }
 
 export const Loading = ({ err }: { err?: string }) =>
   err ? <div className="callout bad">{err}</div> : <div className="empty pulse">불러오는 중…</div>;
+
+/** Keeps a fault in one part of the screen from blanking all of it. */
+export class Guard extends Component<{ children: ReactNode; onClose?: () => void }, { bad: boolean }> {
+  state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  render() {
+    if (!this.state.bad) return this.props.children;
+    return (
+      <div className={`callout bad row between${this.props.onClose ? " chat-fault" : ""}`} role="alert">
+        <b>화면을 표시하지 못했습니다.</b>
+        <span className="row">
+          <button className="btn small" onClick={() => this.setState({ bad: false })}>다시 시도</button>
+          <button className="btn small" onClick={this.props.onClose || (() => location.reload())}>{this.props.onClose ? "닫기" : "새로 고침"}</button>
+        </span>
+      </div>
+    );
+  }
+}
 
 // ---- photos ------------------------------------------------------------------
 /** Shrink a camera photo to at most 1920 px as JPEG. Re-encoding also drops

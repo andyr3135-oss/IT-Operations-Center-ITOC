@@ -74,11 +74,13 @@ export function TeamChat({ onClose }: { onClose: () => void }) {
   const ready = items !== null;
   useEffect(() => {
     if (!ready) return;
+    let busy = false;
     const t = setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || busy) return;
+      busy = true;
       api.get(`/api/chat?after=${last.current}`).then((d) => {
         if (d.items.length) { add(d.items); markRead(); }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { busy = false; });
     }, POLL_MS);
     const back = () => { if (!document.hidden) markRead(); };
     document.addEventListener("visibilitychange", back);

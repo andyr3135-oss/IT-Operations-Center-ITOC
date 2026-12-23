@@ -6,7 +6,7 @@ import { clock, Empty, Fill, Loading, PageHead, Panel, PhotoPicker, Picked, Prio
 
 export function EmployeeHome() {
   const app = useApp();
-  const [data, , err] = useLoad<{ items: Ticket[] }>("emp-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
+  const [data, , err] = useLoad<{ items: Ticket[]; closed: number }>("emp-mine", (sig) => api.get("/api/tickets?scope=mine", sig), [app.tick]);
   const items = data?.items || [];
   const waiting = items.filter((q) => q.status === "resolved");
   const active = items.filter((q) => !["resolved", "closed"].includes(q.status));
@@ -28,9 +28,9 @@ export function EmployeeHome() {
           </section>
           {done.length > 0 && (
             <section className="list">
-              <h2>완료<span className="count">{done.length}</span></h2>
+              <h2>완료<span className="count">{data.closed}</span></h2>
               <div className="quests">
-                {done.slice(0, 5).map((q) => <TicketCard key={q.id} q={q} lite />)}
+                {done.map((q) => <TicketCard key={q.id} q={q} lite />)}
               </div>
             </section>
           )}

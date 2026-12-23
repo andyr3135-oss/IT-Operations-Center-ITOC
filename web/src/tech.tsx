@@ -10,10 +10,10 @@ const byUrgency = (a: Ticket, b: Ticket) => ORDER[a.rank] - ORDER[b.rank] || (a.
 export function Board() {
   const app = useApp();
   const me = app.me;
-  const [mine, , e1] = useLoad<{ items: Ticket[] }>("tech-mine", () => api.get("/api/tickets?scope=mine"), [app.tick]);
-  const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", () => api.get("/api/tickets?scope=board"), [app.tick]);
-  const [inc] = useLoad<{ items: Incident[] }>("tech-incidents", () => api.get("/api/incidents"), [app.tick]);
-  const [duty] = useLoad<{ today: boolean; next: string | null }>("my-duty", () => api.get("/api/duty/mine"), [app.tick]);
+  const [mine, , e1] = useLoad<{ items: Ticket[] }>("tech-mine", (sig) => api.get("/api/tickets?scope=mine", sig), [app.tick]);
+  const [board, , e2] = useLoad<{ items: Ticket[] }>("tech-board", (sig) => api.get("/api/tickets?scope=board", sig), [app.tick]);
+  const [inc] = useLoad<{ items: Incident[] }>("tech-incidents", (sig) => api.get("/api/incidents", sig), [app.tick]);
+  const [duty] = useLoad<{ today: boolean; next: string | null }>("my-duty", (sig) => api.get("/api/duty/mine", sig), [app.tick]);
   const [filter, setFilter] = useState("all");
   const [wide] = useState(() => matchMedia("(min-width: 1181px)").matches); // the side column has room for the team list
   if (!mine || !board) return <Loading err={e1 || e2} />;
@@ -77,7 +77,7 @@ export function Board() {
 
 export function MyStats() {
   const app = useApp();
-  const [d, , err] = useLoad<Json>("my-stats", () => api.get("/api/me/stats"), [app.tick]);
+  const [d, , err] = useLoad<Json>("my-stats", (sig) => api.get("/api/me/stats", sig), [app.tick]);
   if (!d) return <Loading err={err} />;
   const m = d.month;
   return (
@@ -109,7 +109,7 @@ export function Numbers({ m }: { m: Json }) {
 
 export function Team() {
   const app = useApp();
-  const [d, , err] = useLoad<Json>("team", () => api.get("/api/admin/team"), [app.tick]);
+  const [d, , err] = useLoad<Json>("team", (sig) => api.get("/api/admin/team", sig), [app.tick]);
   return (
     <>
       <PageHead title="담당자 현황" count="이번 달" />

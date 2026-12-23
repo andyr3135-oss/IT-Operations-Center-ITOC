@@ -13,17 +13,35 @@ export class ApiError extends Error {
   }
 }
 
-async function call(method: string, url: string, body?: unknown): Promise<Json> {
+/** What the last answers say about the server: reachable, gone, or asking for a new entry token. */
+export type Link = "ok" | "down" | "locked";
+let link: Link = "ok";
+const linkSubs = new Set<() => void>();
+const setLink = (l: Link) => { if (l !== link) { link = l; linkSubs.forEach((f) => f()); } };
+export const linkState = { get: () => link, subscribe: (f: () => void) => { linkSubs.add(f); return () => { linkSubs.delete(f); }; } };
+
+const TIMEOUT_MS = 20000; // reads only: a write may have reached the server
+
+async function call(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<Json> {
   let res: Response;
+  const stop = new AbortController();
+  const leave = () => stop.abort();
+  signal?.addEventListener("abort", leave);
+  const timer = method === "GET" ? setTimeout(leave, TIMEOUT_MS) : 0;
   try {
     res = await fetch(url, {
     method,
+    signal: stop.signal,
     credentials: "same-origin",
     headers: body === undefined ? { "X-ITOC": "1" } : { "Content-Type": "application/json", "X-ITOC": "1" },
     body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
+    if (!signal?.aborted) setLink("down");
     throw new ApiError("ITOC 서버에 닿지 않습니다. 오프라인이거나 ./run.sh 가 꺼져 있습니다.", 0);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", leave);
   }
   let data: Json = null;
   try {
@@ -31,12 +49,13 @@ async function call(method: string, url: string, body?: unknown): Promise<Json> 
   } catch {
     /* empty body */
   }
+  setLink(data?.locked ? "locked" : "ok");
   if (!res.ok) throw new ApiError((data && data.error) || `요청 실패 (${res.status})`, res.status, !!(data && data.locked));
   return data;
 }
 
 export const api = {
-  get: (url: string) => call("GET", url),
+  get: (url: string, signal?: AbortSignal) => call("GET", url, undefined, signal),
   post: (url: string, body: unknown = {}) => call("POST", url, body),
   patch: (url: string, body: unknown) => call("PATCH", url, body),
 };

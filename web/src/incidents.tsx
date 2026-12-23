@@ -79,8 +79,8 @@ const NOTE: Record<string, string> = { grouped: "묶음", started: "처리 시�
 export function IncidentPage({ id }: { id: number }) {
   const app = useApp();
   const admin = app.me.role === "admin";
-  const [i, , err] = useLoad<Incident>(`incident:${id}`, () => api.get(`/api/incidents/${id}`), [id, app.tick]);
-  const [team] = useLoad<{ items: Json[] }>("incident-team", () => (admin ? api.get("/api/admin/team") : Promise.resolve({ items: [] })), [admin]);
+  const [i, , err] = useLoad<Incident>(`incident:${id}`, (sig) => api.get(`/api/incidents/${id}`, sig), [id, app.tick]);
+  const [team] = useLoad<{ items: Json[] }>("incident-team", (sig) => (admin ? api.get("/api/admin/team", sig) : Promise.resolve({ items: [] })), [admin, app.tick]);
   const [text, setText] = useState("");
   const [sol, setSol] = useState("");
   const [guide, setGuide] = useState(false);

@@ -129,7 +129,11 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
 
     @app.get("/api/tickets")
     def tickets(request: Request, scope: str = "mine", status: str | None = None):
-        return {"items": desk.list(me(request), scope, status)}
+        u = me(request)
+        out = {"items": desk.list(u, scope, status)}
+        if scope == "mine":
+            out["closed"] = desk.closed_count(u)   # the list holds only the newest completed ones
+        return out
 
     @app.post("/api/tickets")
     async def new_ticket(request: Request):
@@ -398,7 +402,11 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
             if path == "sw.js":
                 res.headers["Cache-Control"] = "no-cache"
                 res.headers["Service-Worker-Allowed"] = "/"
+            elif path.startswith("assets/"):   # the name changes with the content
+                res.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             return res
+        if path.startswith("assets/"):   # from an older build: never answer a script with the page
+            return JSONResponse({"error": "없는 파일입니다."}, status_code=404)
         index = WEB / "index.html"
         if not index.exists():
             return JSONResponse({"error": "화면 파일이 없습니다. ./run.sh 가 빌드합니다."}, status_code=503)

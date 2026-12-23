@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   BarChart3, BookOpen, ClipboardList, Headset, Inbox, LayoutGrid, ListChecks, LogOut, MessagesSquare, Moon, Plus, ShieldCheck, SlidersHorizontal, Sun, User, Users,
 } from "lucide-react";
-import { api, ApiError, Json, Meta, Person } from "./api";
+import { api, ApiError, Json, linkState, Meta, Person } from "./api";
 import { go, useRoute } from "./route";
-import { AppCtx, Avatar, Loading, useToasts, clearLoadCache } from "./ui";
+import { AppCtx, Avatar, Guard, Loading, useToasts, clearLoadCache } from "./ui";
 import { EmployeeHome, NewRequest } from "./employee";
 import { Guides } from "./guides";
 import { Board, MyStats, Team } from "./tech";
@@ -77,6 +77,18 @@ export default function App() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  // Server gone: ask every 5 seconds, then load what is on screen again.
+  const link = useSyncExternalStore(linkState.subscribe, linkState.get);
+  const was = useRef(link);
+  useEffect(() => {
+    const back = was.current === "down" && link === "ok";
+    was.current = link;
+    if (back) { load(); setTick((t) => t + 1); }
+    if (link !== "down") return;
+    const t = setInterval(() => { if (!document.hidden) api.get("/api/session").catch(() => {}); }, 5000);
+    return () => clearInterval(t);
+  }, [link, load]);
+
   const refreshMe = useCallback(async () => {
     const s = await api.get("/api/session");
     setSession(s);
@@ -101,6 +113,7 @@ export default function App() {
   const openChat = useCallback(() => setChatOpen(true), []);
   const closeChat = useCallback(() => setChatOpen(false), []);
 
+  if (link === "locked") return <Locked error={new ApiError("", 401, true)} />;
   if (error) return <Locked error={error} />;
   if (!session || !meta) return <div className="select-screen"><Loading /></div>;
   const me: Person | null = session.me;
@@ -170,8 +183,11 @@ export default function App() {
             </a>
           </div>
         </header>
-        <main className="page" key={page + (route[1] || "")}>{body}</main>
-        {me.role !== "employee" && (chatOpen ? <TeamChat onClose={closeChat} /> : (
+        <main className="page" key={page + (route[1] || "")}>
+          {link === "down" && <div className="callout bad" role="status"><b>서버에 연결할 수 없습니다. 다시 연결하고 있습니다.</b></div>}
+          <Guard>{body}</Guard>
+        </main>
+        {me.role !== "employee" && (chatOpen ? <Guard onClose={closeChat}><TeamChat onClose={closeChat} /></Guard> : (
           <button className="chat-fab" onClick={openChat} aria-label={unread ? `팀 대화 · 읽지 않음 ${unread}` : "팀 대화"}>
             <MessagesSquare size={24} aria-hidden="true" />
             {unread > 0 && <span className="count">{unread > 99 ? "99+" : unread}</span>}

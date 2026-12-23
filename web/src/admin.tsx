@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BellRing, Siren, Check, Power, Radar, Sparkles, TriangleAlert, Users, Bot } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard, Suggestion } from "./incidents";
@@ -6,11 +6,7 @@ import { Avatar, Empty, Loading, Panel, Prio, Status, TicketCard, Timer, useApp,
 
 export function Control() {
   const app = useApp();
-  const [o, reload, err] = useLoad<Json>("overview", () => api.get("/api/admin/overview"), [app.tick]);
-  useEffect(() => {
-    const t = setInterval(() => document.hidden || reload(), 20000);
-    return () => clearInterval(t);
-  }, [reload]);
+  const [o, , err] = useLoad<Json>("overview", (sig) => api.get("/api/admin/overview", sig), [app.tick], 20000);
   if (!o) return <Loading err={err} />;
   const s = o.settings;
   const run = async (p: Promise<Json>, msg: string) => {
@@ -144,7 +140,7 @@ function Roster({ roster, duty, run }: { roster: Json[]; duty: Json | null; run:
 export function AllTickets() {
   const app = useApp();
   const [status, setStatus] = useState("");
-  const [d, , err] = useLoad<{ items: Ticket[] }>(`all:${status}`, () => api.get(`/api/tickets?scope=all${status ? "&status=" + status : ""}`), [status, app.tick]);
+  const [d, , err] = useLoad<{ items: Ticket[] }>(`all:${status}`, (sig) => api.get(`/api/tickets?scope=all${status ? "&status=" + status : ""}`, sig), [status, app.tick]);
   return (
     <>
       <div className="pagehead">

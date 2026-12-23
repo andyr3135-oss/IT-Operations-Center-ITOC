@@ -213,9 +213,10 @@ scripts/     아이콘과 README 화면 생성
 ## 검증
 
 ```bash
-.venv/bin/python -m unittest discover -v     # 119건
+.venv/bin/python -m unittest discover -v     # 124건
 .venv/bin/python -m tests.check_browser      # 흐름(사진·팀 대화·가이드·장애 묶기·자동 완료 포함) + 4개 해상도 × 2개 테마
                                              # --theme, --width로 나눠 동시에 돌릴 수 있다
+.venv/bin/python -m tests.check_stability    # 서버 끊김·복구, 느린 응답, 화면 오류, 재시작
 ```
 
 결과와 한계는 [VERIFICATION.md](VERIFICATION.md)에 있다. 만든 과정은 [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md), 요구사항은 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)에 있다.

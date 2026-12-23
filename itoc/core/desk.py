@@ -78,6 +78,10 @@ LIST_SQL = """select id, title, category, rank, status, urgency, affected, creat
 SLA_SQL = "select id, rank, created, sla_from, due, resolved, flags from tickets"
 REVIEW_SQL = LIST_SQL.replace("\n  from tickets", ", ai\n  from tickets")
 PRIORITY_ORDER = "case rank when 'S' then 0 when 'A' then 1 when 'B' then 2 else 3 end"
+# Own lists: everything unfinished, plus the newest completed ones the page shows.
+MINE_SQL = LIST_SQL + """ where {who}=? and (status!='closed' or id in
+  (select id from tickets where {who}=? and status='closed' order by id desc limit 5)) order by id desc"""
+PERF_SQL = "select id, rank, status, created, sla_from, due, resolved, rating, reopen_count, flags from tickets"
 SHOW_MAX = 50   # queue cards on the overview; the counts still cover everything
 
 
@@ -260,11 +264,16 @@ class Desk(Incidents, Upkeep, Duty):
             v["attachments"] = self.attachments(t["id"])
         return v
 
+    @staticmethod
+    def _my_column(user):
+        return "requester_id" if user["role"] == "employee" else "assignee_id"
+
+    def closed_count(self, user):
+        return self.store.one(f"select count(*) n from tickets where {self._my_column(user)}=? and status='closed'", (user["id"],))["n"]
+
     def list(self, user, scope="mine", status=None):
-        if scope == "mine" and user["role"] == "employee":
-            rows = self.store.q(LIST_SQL + " where requester_id=? order by id desc", (user["id"],))
-        elif scope == "mine":
-            rows = self.store.q(LIST_SQL + " where assignee_id=? order by id desc", (user["id"],))
+        if scope == "mine":
+            rows = self.store.q(MINE_SQL.format(who=self._my_column(user)), (user["id"], user["id"]))
         elif scope == "board":
             if user["role"] == "employee":
                 raise Denied("담당자와 관리자만 볼 수 있습니다.")
@@ -888,12 +897,12 @@ class Desk(Incidents, Upkeep, Duty):
     # -- performance --------------------------------------------------------
     def performance(self, uid, since):
         """Work numbers for one technician since a time: what a team lead reviews."""
-        rows = self.store.q("select * from tickets where assignee_id=? and resolved>=?", (uid, since))
+        rows = self.store.q(PERF_SQL + " where assignee_id=? and resolved>=?", (uid, since))
         done = [t for t in rows if t["status"] in ("resolved", "closed") and "no_reply" not in (t["flags"] or [])]
         within = [t for t in done if not self.sla(t)["breached"]]
         rated = [t["rating"] for t in done if t["rating"]]
         hours = [self.span(t, parse(t["created"]), parse(t["resolved"])) / 3600 for t in done]
-        open_rows = self.store.q(f"select * from tickets where assignee_id=? and status in {OPEN}", (uid,))
+        open_rows = self.store.q(PERF_SQL + f" where assignee_id=? and status in {OPEN}", (uid,))
         return {
             "resolved": len(done),
             "sla_rate": round(len(within) / len(done), 3) if done else None,

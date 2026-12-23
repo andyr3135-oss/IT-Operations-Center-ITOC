@@ -1,4 +1,5 @@
 """API boundary: launch token, session, CSRF header, roles, headers."""
+import re
 import tempfile
 import unittest
 import warnings
@@ -55,6 +56,30 @@ class Api(unittest.TestCase):
         kinds = [e["kind"] for e in r.json()["events"]]
         self.assertIn("assigned", kinds)
         self.assertNotIn("override", kinds)
+
+    def test_own_list_stays_short(self):
+        self.enter()
+        self.as_("minjun")
+        desk = self.app.state.desk
+        me = next(u for u in desk.users() if u["login"] == "minjun")
+        old = desk.store.one("select * from tickets where status='closed' limit 1")
+        old.pop("id")
+        for _ in range(12):
+            desk.store.insert("tickets", **{**old, "requester_id": me["id"]})
+        mine = desk.store.q("select id, status from tickets where requester_id=? order by id desc", (me["id"],))
+        d = self.c.get("/api/tickets?scope=mine").json()
+        done = [t["id"] for t in mine if t["status"] == "closed"]
+        self.assertEqual(d["closed"], len(done))
+        self.assertEqual([t["id"] for t in d["items"] if t["status"] == "closed"], done[:5])
+        self.assertEqual([t["id"] for t in d["items"] if t["status"] != "closed"], [t["id"] for t in mine if t["status"] != "closed"])
+
+    def test_script_files_are_kept_or_missing(self):
+        r = self.c.get("/assets/index-old.js")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("json", r.headers["content-type"])
+        name = re.search(r"/assets/[^\"]+\.js", self.c.get("/").text)[0]
+        self.assertIn("immutable", self.c.get(name).headers["cache-control"])
+        self.assertEqual(self.c.get("/").headers["cache-control"], "no-cache")
 
     def test_not_a_number_is_refused(self):
         self.enter()
