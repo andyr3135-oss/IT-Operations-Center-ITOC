@@ -97,9 +97,13 @@ flowchart LR
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/screenshots/phone-new.png" width="280" alt="휴대폰 폭의 요청 접수 화면과 사진 찍기 버튼">
-</p>
+<table>
+  <tr><th>사원 · 내 요청</th><th>휴대폰 폭의 요청 접수</th></tr>
+  <tr>
+    <td><img src="docs/screenshots/home.png" alt="진행 중인 요청과 완료한 요청의 상태와 담당자"></td>
+    <td align="center"><img src="docs/screenshots/phone-new.png" width="260" alt="휴대폰 폭의 요청 접수 화면과 사진 찍기 버튼"></td>
+  </tr>
+</table>
 
 화면은 `.venv/bin/python -m scripts.readme_shots`로 임시 데이터에서 다시 만듭니다. 첨부 사진 자리의 색 무늬는 시험용 그림입니다.
 
