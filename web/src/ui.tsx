@@ -1,4 +1,4 @@
-import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore, useRef } from "react";
 import { Bot, Camera, Clock, Hourglass, ImagePlus, Users, X } from "lucide-react";
 import type { Meta, Person, Ticket, Sla } from "./api";
 
@@ -287,9 +287,14 @@ export interface Picked { id: number; name: string; blob: Blob; url: string }
 /** Camera + gallery buttons with previews. The parent uploads the blobs. */
 export function PhotoPicker({ items, setItems, max }: { items: Picked[]; setItems: (f: (xs: Picked[]) => Picked[]) => void; max: number }) {
   const { toast } = useApp();
-  const add = async (files: FileList | null) => {
-    if (!files) return;
-    for (const f of Array.from(files)) {
+  // one queue: photos added in quick succession keep the order they were added in
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const add = (files: FileList | null) => {
+    const list = Array.from(files || []); // copy now: the input is cleared right after
+    queue.current = queue.current.then(() => convert(list));
+  };
+  const convert = async (files: File[]) => {
+    for (const f of files) {
       try {
         const blob = await shrink(f);
         setItems((xs) => (xs.length >= max ? xs : [...xs, { id: Date.now() + Math.random(), name: f.name.replace(/\.[^.]+$/, "") + ".jpg", blob, url: URL.createObjectURL(blob) }]));

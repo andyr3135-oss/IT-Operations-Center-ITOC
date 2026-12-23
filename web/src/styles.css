@@ -350,6 +350,8 @@ details.fix summary { cursor: pointer; font-size: 14px; font-weight: 700; color:
 .chat-fab .count { position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 6px; display: grid; place-items: center;
   border-radius: 11px; background: var(--signal); color: #16181d; font-family: var(--mono); font-size: 12px; font-weight: 800; border: 2px solid var(--bg); }
 .shell:not([data-role="employee"]) ~ .toasts { bottom: 100px; }
+/* an open chat keeps its corner: notices move to its left */
+.shell:has(.chat-pop) ~ .toasts { right: 420px; bottom: 24px; max-width: min(380px, calc(100vw - 440px)); }
 .chat-pop { position: fixed; right: 24px; bottom: 24px; z-index: 45; width: 380px; height: min(600px, calc(100dvh - 100px));
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--surface); border: 1px solid var(--line2);
   border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-lg); animation: pop 160ms ease-out; }
@@ -485,5 +487,7 @@ button.thumb:hover { border-color: var(--text); }
   .btn.small { min-height: 38px; }
   .chat-fab { right: 16px; bottom: calc(82px + env(safe-area-inset-bottom)); width: 54px; height: 54px; }
   .shell:not([data-role="employee"]) ~ .toasts { bottom: 150px; }
+  /* full-screen chat: below its header, clear of the close button and the composer */
+  .shell:has(.chat-pop) ~ .toasts { top: 72px; bottom: auto; left: 14px; right: 14px; max-width: none; }
   .chat-pop { inset: 0; width: auto; height: auto; border: 0; border-radius: 0; z-index: 30; padding-bottom: env(safe-area-inset-bottom); }
 }

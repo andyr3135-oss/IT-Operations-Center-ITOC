@@ -81,7 +81,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="itoc-screens-"),
                     help="화면 저장 위치 (기본: 임시 디렉터리, docs/screens에는 고른 화면만 둔다)")
+    ap.add_argument("--theme", choices=THEMES, help="한 테마만 검사 (두 테마를 따로 동시에 돌릴 때)")
     a = ap.parse_args()
+    themes = [a.theme] if a.theme else THEMES
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []
@@ -119,6 +121,20 @@ def main():
             if wide > 1:
                 problems.append(f"{tag}: 가로 넘침 {wide}px")
 
+        def toast_clear(pg, tag, w):
+            """A notice must not cover the open chat (on phones: its header and composer)."""
+            expect(pg.locator(".chat-pop .composer")).to_be_visible()
+            expect(pg.locator(".toast").first).to_be_visible()
+            hit = pg.evaluate("""(sels) => {
+                const r = (e) => e.getBoundingClientRect();
+                const over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+                const ts = [...document.querySelectorAll('.toast')].map(r);
+                const out = ts.some((t) => t.left < 0 || t.top < 0 || t.right > innerWidth || t.bottom > innerHeight) ? ['화면 밖'] : [];
+                return out.concat(sels.filter((s) => ts.some((t) => over(t, r(document.querySelector(s))))));
+            }""", [".chat-head", ".composer"] if w <= 900 else [".chat-pop"])
+            if hit:
+                problems.append(f"{tag}: 알림이 가림 {hit}")
+
         # -- 1. flow at desktop size -------------------------------------------
         ctx, pg = page(1280, 800, "dark")
         try:
@@ -131,9 +147,15 @@ def main():
             # the camera button is a file input with capture=environment
             cam = pg.locator("input[capture]")
             assert cam.get_attribute("capture") == "environment" and cam.get_attribute("accept") == "image/*"
+            # a slow first photo must still come first
+            pg.evaluate("""() => { const real = window.createImageBitmap; let n = 0;
+                window.createImageBitmap = async (...a) => { if (n++ === 0) await new Promise((r) => setTimeout(r, 600)); return real(...a); }; }""")
             cam.set_input_files(str(shot))
             pg.locator("input[type=file][multiple]").set_input_files(str(shot2))
             expect(pg.locator(".thumb")).to_have_count(2)
+            order = pg.locator(".thumb img").evaluate_all("(xs) => xs.map((x) => x.alt)")
+            if order != ["monitor.jpg", "cable.jpg"]:
+                problems.append(f"사진 순서 {order}")
             pg.locator(".thumb-x").last.click()
             expect(pg.locator(".thumb")).to_have_count(1)
             pg.screenshot(path=str(out / "flow-new-photo.png"), full_page=True)
@@ -231,7 +253,7 @@ def main():
 
         # -- 2. every page, size and theme ------------------------------------
         for w, h in SIZES:
-            for theme in THEMES:
+            for theme in themes:
                 ctx, pg = page(w, h, theme)
                 tag = f"{w}-{theme}"
                 pg.screenshot(path=str(out / f"{tag}-select.png"), full_page=True)
@@ -255,13 +277,17 @@ def main():
                 overflow(pg, f"{tag} ticket")
                 words(pg, f"{tag} ticket")
                 pg.screenshot(path=str(out / f"{tag}-ticket.png"), full_page=True)
+                pg.get_by_role("button", name="팀 대화에 공유").click()
+                toast_clear(pg, f"{tag} chat", w)
+                overflow(pg, f"{tag} chat")
+                pg.screenshot(path=str(out / f"{tag}-chat-toast.png"))
                 ctx.close()
         b.close()
     server.should_exit = True
     if problems:
         print("\n".join(problems))
         sys.exit(1)
-    print(f"OK · 흐름 1회 + {len(SIZES)}개 크기 × {len(THEMES)}개 테마 · 화면 {out}")
+    print(f"OK · 흐름 1회 + {len(SIZES)}개 크기 × {len(themes)}개 테마 · 화면 {out}")
 
 
 if __name__ == "__main__":
