@@ -2,16 +2,17 @@ import { ReactNode, useState } from "react";
 import { BrainCircuit, CalendarOff, Gauge, Plus, SlidersHorizontal, Timer as Clock, X } from "lucide-react";
 import { api, Json } from "./api";
 import { DutyPlan } from "./duty";
+import { LinkPage } from "./link";
 import { NotifyPage } from "./notify";
 import { ago, Decision, Empty, Fill, Loading, Panel, Prio, useApp, useLoad, tno } from "./ui";
 
-const TABS: [string, string][] = [["assign", "배정"], ["auto", "자동 처리"], ["holidays", "휴무일"], ["duty", "당직"], ["alerts", "알림"]];
+const TABS: [string, string][] = [["assign", "배정"], ["auto", "자동 처리"], ["holidays", "휴무일"], ["duty", "당직"], ["alerts", "알림"], ["link", "연결"]];
 
 /** Everything an admin sets up, one tab per subject. */
 export function Settings({ tab }: { tab?: string }) {
   const here = TABS.some(([k]) => k === tab) ? tab : "assign";
   return here === "assign" ? <Assign /> : here === "auto" ? <Auto />
-    : <><Head here={here!} />{here === "holidays" ? <Holidays /> : here === "duty" ? <DutyPlan /> : <NotifyPage />}</>;
+    : <><Head here={here!} />{here === "holidays" ? <Holidays /> : here === "duty" ? <DutyPlan /> : here === "link" ? <LinkPage /> : <NotifyPage />}</>;
 }
 
 function Head({ here, children }: { here: string; children?: ReactNode }) {

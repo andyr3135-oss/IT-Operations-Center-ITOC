@@ -73,10 +73,13 @@ export interface Ticket {
   reopen_count: number; flags: string[]; requester: Person; assignee: Person | null; sla: Sla | null; ai: Json;
   body?: string; solution?: string; events?: Json[]; guides?: Json[]; attachments?: Photo[];
   incident?: { id: number; title: string; open: boolean } | null; answer_due?: string | null; can_reopen?: boolean;
+  can_access?: boolean;
+  link?: { host: string; target: string; name: string; state: string; state_label: string; at: string } | null;
 }
 export interface Meta {
   categories: Record<string, string>; ranks: Record<string, string>; codes: Record<string, string>; hints: Record<string, string>;
   sla_hours: Record<string, number>; statuses: Record<string, string>; policies: Record<string, string>;
   factors: Record<string, string>; default_weights: Record<string, number>; min_stage: Record<string, number>;
+  points: Record<string, number>; skill_steps: string[]; start_points: number[]; badges: Record<string, string>; tiers: string[];
   max_photo: number; max_photos: number; work_hours: string;
 }

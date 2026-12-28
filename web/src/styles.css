@@ -561,3 +561,49 @@ a.tag { text-decoration: none; }
   .duty { grid-template-columns: minmax(0, 1fr); }
   .duty li { grid-column-start: auto !important; grid-template-columns: minmax(0, 1fr) minmax(130px, 45%); align-items: center; padding: 8px 10px; }
 }
+
+/* ---- growth: the engineer's own page, the small level by a name ---- */
+.lv { font-family: var(--mono); font-size: 12px; font-weight: 750; line-height: 1; padding: 4px 6px; border: 1px solid currentColor; border-radius: 5px; opacity: 0.85; white-space: nowrap; }
+.growth { display: grid; gap: 20px; }
+.part { margin-top: 6px; }
+.level { display: flex; align-items: center; gap: 26px; padding: 18px 22px; }
+.level-no { display: grid; justify-items: center; min-width: 74px; padding-right: 24px; border-right: 1px dashed var(--line2); }
+.level-no small { color: var(--muted); font-size: 13px; font-weight: 650; }
+.level-no b { font-family: var(--mono); font-size: 46px; line-height: 1.1; letter-spacing: -0.04em; }
+.rule summary { cursor: pointer; color: var(--muted); font-size: 13px; text-align: right; }
+.rule[open] { flex: 1 1 100%; }
+.skills, .badges { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px 28px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.skills li { display: grid; gap: 6px; align-content: start; }
+.skills li.off { opacity: 0.6; }
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.steps i { height: 8px; border-radius: 2px; background: var(--line); }
+.steps i.on { background: var(--p3); }
+.badges li { display: flex; gap: 12px; align-items: flex-start; color: var(--muted); }
+.badges li > span:last-child { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.to-next { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; } .to-next b { color: var(--text); }
+.badges .meter { display: block; height: 5px; margin: 3px 0 4px; }
+.badges small { font-size: 12.5px; }
+.badges .when { font-family: var(--mono); }
+.medal { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; border: 1.5px dashed var(--line2); }
+.badges .earned { color: var(--text); }
+.badges .earned small { color: var(--muted); }
+/* Tier colour on the ring, icon and label; the label also says it in words. */
+.t1 { --t: #96552a; } .t2 { --t: #5c6876; } .t3 { --t: #8a6400; } .t4 { --t: #0b6f91; } .t5 { --t: #7a3fb8; } .t6 { --t: #c02a3c; }
+[data-theme="dark"] .t1 { --t: #d9965f; } [data-theme="dark"] .t2 { --t: #b9c4d0; } [data-theme="dark"] .t3 { --t: #e8bd45; }
+[data-theme="dark"] .t4 { --t: #66cfee; } [data-theme="dark"] .t5 { --t: #c79bf2; } [data-theme="dark"] .t6 { --t: #ff8088; }
+.earned .medal { border: 2px solid var(--t); color: var(--t); background: color-mix(in srgb, var(--t) 11%, transparent); }
+.t4 .medal, .t5 .medal, .t6 .medal { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--t); }
+.badge-name { gap: 4px 7px; }
+.tier { color: var(--t); border: 1px solid currentColor; border-radius: 5px; padding: 0 6px; font-size: 12px; font-weight: 750; line-height: 1.55; }
+.tiers { margin-top: 18px; }
+.tiers .scroll-x { overflow-x: auto; margin-top: 10px; }
+.tiers table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px; }
+.tiers th, .tiers td { padding: 7px 10px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
+.tiers tbody th { border-bottom: 0; } .tiers th:first-child { text-align: left; } .tiers td { font-family: var(--mono); color: var(--muted); } .tiers td.got { color: var(--text); font-weight: 750; }
+.tech-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.tech-skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+@media (max-width: 600px) {
+  .level { gap: 16px; padding: 16px; } .level-no { min-width: 58px; padding-right: 14px; }
+  .skills, .badges { grid-template-columns: minmax(0, 1fr); }
+  .hud-me .lv { display: none; }
+}

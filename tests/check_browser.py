@@ -29,12 +29,12 @@ THEMES = ["dark", "light"]
 PAGES = {
     "employee": ["home", "new", "guides"],
     "tech": ["board", "stats", "guides"],
-    "admin": ["control", "all", "team", "guides", "settings/assign", "settings/auto", "settings/holidays", "settings/duty", "settings/alerts"],
+    "admin": ["control", "all", "team", "guides", "settings/assign", "settings/auto", "settings/holidays", "settings/duty", "settings/alerts", "settings/link"],
 }
 PERSONA = {"employee": "박민준", "tech": "강태호", "admin": "서민호"}
 
 
-GAME_WORDS = ["퀘스트", "XP", "Lv.", "길드", "토벌", "공략", "의뢰인", "기사", "출동", "업적", "미션", "레벨", "시즌", "명예의 전당"]
+GAME_WORDS = ["퀘스트", "XP", "Lv.", "길드", "토벌", "공략", "의뢰인", "기사", "출동", "업적", "미션", "레벨", "시즌", "명예의 전당", "브론즈", "챌린저"]
 
 
 def png(path: Path, w=640, h=480):
@@ -118,7 +118,10 @@ def main():
             until(pg, "() => !location.hash.includes('select')")
 
         def words(pg, tag):
+            # Level and badge words belong to the marked growth areas only.
             text = pg.inner_text("body")
+            for part in pg.locator("[data-growth]").all_inner_texts():
+                text = text.replace(part, "", 1) if part else text
             hit = [w for w in GAME_WORDS if w in text]
             if hit:
                 problems.append(f"{tag}: 게임 용어 {hit}")

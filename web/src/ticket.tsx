@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Bot, Siren, MessagesSquare, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, Star, BookOpen, Upload } from "lucide-react";
+import { ArrowLeft, Bot, Siren, MessagesSquare, Camera, Check, MessageSquare, Pause, Play, RotateCcw, Shuffle, Sparkles, SquareTerminal, Radar, Star, BookOpen, Upload } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import {
   Avatar, clock, Decision, Empty, Fill, Gallery, Loading, Panel, PhotoPicker, Picked, Prio, Status, Timer, Track,
@@ -10,11 +10,11 @@ const EVENT_LABEL: Record<string, [string, string]> = {
   hold: ["요청자 확인 요청", "warn"], resumed: ["다시 진행", "ok"], resolved: ["해결 보고", "ok"], closed: ["완료", "ok"],
   reopened: ["다시 열림", "warn"], comment: ["메시지", ""], override: ["관리자가 자동 배정 변경", "warn"],
   reclassified: ["분야·우선순위 수정", "warn"], sla_warning: ["목표 시간 임박", "warn"], sla_breach: ["목표 시간 초과", "bad"],
-  handoff: ["담당자 교대", "warn"], incident: ["장애 묶음", "warn"], notice: ["장애 안내", "warn"], reminder: ["답변 요청", "warn"], photo: ["사진 첨부", "me"],
+  handoff: ["담당자 교대", "warn"], incident: ["장애 묶음", "warn"], notice: ["장애 안내", "warn"], reminder: ["답변 요청", "warn"], photo: ["사진 첨부", "me"], link: ["PLAC", "ok"], access: ["서버 접속", "me"], access_note: ["작업 메모", "me"],
 };
 
 // What a person wrote gets a box; what the system noted stays plain.
-const SAID = new Set(["comment", "hold", "resolved", "reopened", "override", "handoff", "notice"]);
+const SAID = new Set(["comment", "hold", "resolved", "reopened", "override", "handoff", "notice", "access_note"]);
 
 type After = (p: Promise<Json>, msg: string) => Promise<void>;
 
@@ -62,10 +62,11 @@ export function TicketPage({ id }: { id: number }) {
                 }
               }}><MessagesSquare size={14} aria-hidden="true" />팀 대화에 공유</button>
             )}
+            {q.can_access && <OpenServer id={q.id} />}
           </div>
           <h1>{q.title}</h1>
           <div className="row small muted">
-            <span className="row"><Avatar p={q.requester} size="sm" />{q.requester.name} · {q.requester.dept}</span>
+            <span className="row"><Avatar p={q.requester} size="sm" />{q.requester.name}{q.requester.dept && ` · ${q.requester.dept}`}</span>
             <span>{clock(q.created)} 접수</span>
             {q.affected > 1 && <span>영향 {q.affected}명</span>}
           </div>
@@ -90,6 +91,12 @@ export function TicketPage({ id }: { id: number }) {
               {canAttach && <AddPhotos q={q} done={() => { reload(); app.bump(); }} />}
             </div>
           </Panel>
+          {q.link && (
+            <Panel title="PLAC 감지" icon={<Radar size={18} aria-hidden="true" />}
+              actions={<span className={`tag ${q.link.state === "failed" ? "bad" : q.link.state === "recovered" ? "ok" : ""}`}>{q.link.state_label}</span>}>
+              <div className="row small"><b className="mono">{q.link.name}</b><span className="muted">{q.link.host} · {clock(q.link.at)} 확인</span></div>
+            </Panel>
+          )}
           {q.solution && (
             <Panel title="해결 내용">
               <div className="callout ok"><p className="pre">{q.solution}</p></div>
@@ -133,6 +140,23 @@ export function TicketPage({ id }: { id: number }) {
       </div>
     </>
   );
+}
+
+/** The tab opens during the click, or the browser would block it. */
+function OpenServer({ id }: { id: number }) {
+  const app = useApp();
+  const open = async () => {
+    const tab = window.open("", "ptac");
+    try {
+      const { url } = await api.post(`/api/tickets/${id}/access`, {});
+      if (tab) tab.location.href = url;
+      else app.toast("브라우저가 새 탭을 막았습니다. 이 주소의 팝업을 허용하세요.", "bad");
+    } catch (e) {
+      try { if (tab?.location.href === "about:blank") tab.close(); } catch { /* PTAC is open there: leave it */ }
+      app.toast((e as Error).message, "bad");
+    }
+  };
+  return <button className="btn small" onClick={open}><SquareTerminal size={14} aria-hidden="true" />PTAC로 접속</button>;
 }
 
 function AddPhotos({ q, done }: { q: Ticket; done: () => void }) {

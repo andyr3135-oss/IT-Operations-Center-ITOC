@@ -57,6 +57,21 @@ create table if not exists outbox(
   id integer primary key, channel text not null, kind text not null, text text not null, ticket_id integer, user_id integer,
   created text not null, after text not null, status text not null, tries integer not null default 0, error text not null default '', sent text);
 create index if not exists outbox_status on outbox(status, channel);
+create table if not exists link_events(
+  id text primary key, ticket_id integer references tickets(id), host text not null, target text not null,
+  state text not null, at text not null, received text not null);
+create index if not exists link_events_target on link_events(host, target);
+create index if not exists link_events_ticket on link_events(ticket_id);
+create table if not exists access_works(
+  id text primary key, ticket_id integer not null references tickets(id), user_id integer not null references users(id), created text not null);
+create table if not exists access_sessions(
+  id text primary key, work_id text not null references access_works(id), ticket_id integer not null references tickets(id),
+  user_id integer not null references users(id), server text not null, opened text not null, closed text, seconds real, ending text);
+create table if not exists access_results(id text primary key, work_id text not null references access_works(id), at text not null);
+create table if not exists credits(
+  ticket_id integer primary key references tickets(id) on delete cascade, user_id integer not null references users(id),
+  category text not null, points integer not null, at text not null);
+create index if not exists credits_user on credits(user_id, category);
 create table if not exists settings(key text primary key, value text not null);
 create table if not exists messages(id integer primary key autoincrement, user_id integer references users(id), body text not null default '',
   ticket_id integer references tickets(id), at text not null);

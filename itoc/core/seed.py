@@ -157,3 +157,70 @@ def simulate_outage(desk: Desk, user) -> list[int]:
     desk.require(user, "admin")
     staff = desk.users("employee")
     return [desk.create(staff[i % len(staff)], title, body, 2, 1, demo=True) for i, (title, body) in enumerate(OUTAGE)]
+
+
+# ---- example screens: a longer past, only for `./run.sh --example` ----
+PAST = {
+    "network": [("VPN 접속이 자주 끊깁니다", "재택 중 10분마다 VPN이 끊깁니다."), ("3층 무선이 느립니다", "회의 중 화면 공유가 계속 멈춥니다."), ("사내망 접속이 안 됩니다", "유선으로 연결해도 사내 페이지가 안 열립니다.")],
+    "security": [("의심스러운 메일을 받았습니다", "택배 안내 메일인데 주소가 이상합니다."), ("모르는 로그인 알림이 왔습니다", "새벽에 로그인 시도 알림이 왔습니다.")],
+    "account": [("공유 폴더 권한 요청", "프로젝트 폴더 쓰기 권한이 필요합니다."), ("계정이 잠겼습니다", "비밀번호를 여러 번 틀려 잠겼습니다.")],
+    "hardware": [("모니터 신호가 끊깁니다", "오른쪽 모니터가 가끔 꺼집니다."), ("노트북 충전이 안 됩니다", "충전기를 꽂아도 배터리가 줄어듭니다."), ("키보드 일부 키가 안 눌립니다", "스페이스 키가 잘 안 눌립니다.")],
+    "software": [("엑셀이 자꾸 종료됩니다", "큰 파일을 열면 꺼집니다."), ("메신저 알림이 오지 않습니다", "업데이트 뒤 알림이 안 옵니다.")],
+}
+# login: tickets per category, then how many of all are P1, outages (among the P1), and rated 5
+SHOWCASE = {
+    "taeho": ({"network": 56, "security": 26, "account": 14, "hardware": 8}, 16, 10, 45),
+    "junseo": ({"hardware": 20, "software": 4, "account": 4}, 6, 3, 14),
+}
+MORE_GUIDES = [
+    ("network", "사내 페이지만 열리지 않을 때", ["VPN 연결 상태를 확인합니다.", "브라우저를 완전히 닫고 다시 엽니다.", "다른 사내 페이지도 안 열리는지 확인해 요청에 적습니다."]),
+    ("network", "화상 회의가 자주 끊길 때", ["유선 연결로 바꿔 봅니다.", "쓰지 않는 영상과 다운로드를 멈춥니다.", "끊긴 시각과 회의실을 적어 요청합니다."]),
+    ("network", "유선 연결이 안 될 때", ["케이블 양쪽을 다시 끼웁니다.", "옆자리 포트로 바꿔 봅니다.", "벽면 포트 번호를 요청에 적습니다."]),
+    ("network", "새 회의실 장비를 연결할 때", ["회의실 이름과 장비 종류를 확인합니다.", "장비 뒷면의 자산 번호를 적습니다.", "연결할 날짜와 함께 요청합니다."]),
+    ("network", "VPN이 느릴 때", ["큰 파일 전송을 멈춥니다.", "VPN을 끊었다가 다시 연결합니다.", "느려진 시각을 적어 요청합니다."]),
+    ("security", "모르는 로그인 알림을 받았을 때", ["알림의 링크를 누르지 않습니다.", "사내 포털에서 직접 비밀번호를 바꿉니다.", "알림 시각과 함께 긴급 요청을 접수합니다."]),
+    ("security", "업무용 휴대폰을 잃어버렸을 때", ["바로 긴급 요청을 접수합니다.", "마지막으로 쓴 시각과 장소를 적습니다.", "사내 계정 비밀번호를 바꿉니다."]),
+    ("security", "출처를 모르는 USB를 발견했을 때", ["PC에 꽂지 않습니다.", "발견한 장소를 적습니다.", "IT지원팀에 직접 전달합니다."]),
+    ("security", "첨부 파일을 실수로 열었을 때", ["PC의 네트워크를 끊습니다.", "PC를 끄지 말고 그대로 둡니다.", "다른 기기에서 긴급 요청을 접수합니다."]),
+    ("account", "새 팀원의 권한을 요청할 때", ["필요한 폴더와 시스템 이름을 적습니다.", "읽기와 쓰기 중 필요한 권한을 고릅니다.", "팀장 승인 여부를 함께 적습니다."]),
+]
+
+
+def showcase(desk: Desk) -> None:
+    """Completed work over the past months, so levels and badges can be seen.
+
+    Only the records are made up. Levels and tiers come out of the normal rules.
+    """
+    store = desk.store
+    if store.setting("showcase"):
+        return
+    real_clock, now = desk.clock, desk.now()
+    staff = desk.users("employee")
+    ids = {u["login"]: u["id"] for u in desk.users("tech")}
+    try:
+        for cat, title, steps in MORE_GUIDES:
+            store.insert("guides", category=cat, title=title, steps=steps, author_id=ids["taeho"], created=iso(now - timedelta(days=40)))
+        for login, (counts, urgent, outages, happy) in SHOWCASE.items():
+            uid = ids[login]
+            cats = [c for c, n in counts.items() for _ in range(n)]
+            for i, cat in enumerate(cats):
+                # P1 first, in the engineer's main field; the rest spread evenly up to three days ago.
+                rank = "S" if i < urgent else "B" if i % 2 else "C"
+                order = (i * 37) % len(cats)
+                start = now - timedelta(days=3 + order * 150 / len(cats), minutes=i * 7 % 50)
+                begun, done, closed = (start + timedelta(minutes=m) for m in (4, 25 + i % 20, 60))
+                title, body = PAST[cat][i % len(PAST[cat])]
+                who = staff[i % len(staff)]["id"]
+                group = store.insert("incidents", title=title, category=cat, status="resolved", lead_id=uid, created=iso(start), created_by=uid,
+                                     started=iso(begun), resolved=iso(done), solution="장비를 다시 시작하고 연결을 확인했습니다.") if i < outages else None
+                rating = 5 if i < happy else 4
+                tid = store.insert("tickets", title=title, body=body, category=cat, rank=rank, status="closed", urgency=3 if rank == "S" else 2,
+                                   affected=12 if rank == "S" else 1, requester_id=who, assignee_id=uid, assigned_by="ai", created=iso(start),
+                                   updated=iso(closed), due=iso(start + timedelta(hours=1)), started=iso(begun), resolved=iso(done), closed=iso(closed),
+                                   solution="원인을 확인하고 조치했습니다.", rating=rating, incident_id=group)
+                desk.clock = lambda at=closed: at
+                desk.event(tid, who, "closed", f"만족도 {rating}/5", rating=rating, counted=1)
+                desk.credit(desk.ticket(tid))
+    finally:
+        desk.clock = real_clock
+    store.put_setting("showcase", True)

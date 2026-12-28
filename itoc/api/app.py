@@ -16,12 +16,14 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from itoc.core import seed as seeding
 from itoc.core.desk import MAX_PHOTO, MAX_PHOTOS, POLICIES, STATUSES, Denied, Desk, Invalid
 from itoc.core.assign import DEFAULT_WEIGHTS, FACTOR_LABELS
-from itoc.core.career import MIN_STAGE
+from itoc.core.career import BADGES, MIN_STAGE, POINTS, SKILLS, START_POINTS, TIERS
+from itoc.core.access import Access
+from itoc.core.link import LOGIN as LINK_LOGIN, MAX_BODY as LINK_MAX, Link
 from itoc.core.notify import Notifier
 from itoc.core.store import Store
 from itoc.core.base import WORK_END, WORK_START
@@ -43,6 +45,8 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     desk = Desk(store, clock)
     seeding.seed(desk)
     notifier = desk.notifier = Notifier(desk, data / "notify.json")
+    link = desk.link = Link(desk, data / "link.json")
+    access = desk.access = Access(desk, data / "access.json")
     token = token or secrets.token_urlsafe(24)
     sessions: dict[str, dict] = {}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -108,7 +112,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
             raise Denied("시연 모드에서만 사람을 바꿀 수 있습니다.")
         body = await request.json()
         u = desk.user(int(body.get("user_id", 0)))
-        if not u:
+        if not u or u["login"] == LINK_LOGIN:
             raise Invalid("사람을 찾을 수 없습니다.")
         request.state.session["user_id"] = u["id"]
         return {"me": desk.public(u, full=True)}
@@ -117,7 +121,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def meta():
         return {"categories": CATEGORIES, "ranks": RANKS, "codes": CODES, "hints": RANK_HINT, "sla_hours": SLA_HOURS,
                 "statuses": STATUSES, "policies": POLICIES, "factors": FACTOR_LABELS, "default_weights": DEFAULT_WEIGHTS,
-                "work_hours": f"{WORK_START:%H:%M}~{WORK_END:%H:%M}", "min_stage": MIN_STAGE, "max_photo": MAX_PHOTO, "max_photos": MAX_PHOTOS}
+                "work_hours": f"{WORK_START:%H:%M}~{WORK_END:%H:%M}", "min_stage": MIN_STAGE, "points": POINTS, "skill_steps": SKILLS, "start_points": START_POINTS, "badges": {b[0]: b[1] for b in BADGES}, "tiers": TIERS, "max_photo": MAX_PHOTO, "max_photos": MAX_PHOTOS}
 
     # -- quests -------------------------------------------------------------
     @app.post("/api/triage/preview")
@@ -183,6 +187,12 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.get("/api/me/stats")
     def my_stats(request: Request):
         return desk.my_stats(me(request))
+
+    @app.get("/api/me/growth")
+    def my_growth(request: Request):
+        g = desk.growth(me(request))
+        return {"level": g["level"], "skills": {s["category"]: s["step"] for s in g["skills"]},
+                "badges": {b["id"]: b["tier"] for b in g["badges"]}}
 
     @app.get("/api/admin/team")
     def team(request: Request):
@@ -260,6 +270,11 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.post("/api/guides/{gid}/solved")
     def solved(request: Request, gid: int):
         return desk.self_fixed(me(request), gid)
+
+    @app.post("/api/techs")
+    async def add_tech(request: Request):
+        u, b = me(request), await request.json()
+        return desk.add_tech(u, b.get("name"), b.get("title") or "", b.get("skills"))
 
     @app.patch("/api/techs/{uid}")
     async def tech(request: Request, uid: int):
@@ -383,6 +398,54 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     async def notify_test(request: Request):
         u, b = me(request), await request.json()
         return await run_in_threadpool(notifier.test, u, b.get("channel"), b.get("user_id"))
+
+    # -- PLAC and PTAC on the same PC ------------------------------------------------
+    @app.get("/api/link")
+    def link_view(request: Request):
+        return link.view(me(request))
+
+    @app.post("/api/link/key")
+    def link_key(request: Request):
+        return link.new_key(me(request))
+
+    @app.post("/api/link/remove")
+    def link_remove(request: Request):
+        return link.remove(me(request))
+
+    @app.get("/api/access")
+    def access_view(request: Request):
+        return access.view(me(request))
+
+    @app.post("/api/access/key")
+    def access_key(request: Request):
+        return access.new_key(me(request))
+
+    @app.post("/api/access/remove")
+    def access_remove(request: Request):
+        return access.remove(me(request))
+
+    @app.post("/api/tickets/{tid}/access")
+    def ticket_access(request: Request, tid: int):
+        return access.grant(me(request), tid)
+
+    async def signed(request: Request, partner):
+        # No browser session here: every message is signed with the shared key.
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > LINK_MAX:
+                return JSONResponse({"error": "too large"}, status_code=413)
+        status, body, seal = await run_in_threadpool(partner.receive, bytes(raw), request.headers.get("x-link-time", ""),
+                                                     request.headers.get("x-link-sign", ""))
+        return Response(body, status_code=status, media_type="application/json", headers={"X-Link-Sign": seal, "Cache-Control": "no-store"})
+
+    @app.post("/link/v1/events")
+    async def link_events(request: Request):
+        return await signed(request, link)
+
+    @app.post("/link/v1/access")
+    async def link_access(request: Request):
+        return await signed(request, access)
 
     @app.post("/api/admin/simulate")
     async def simulate(request: Request):

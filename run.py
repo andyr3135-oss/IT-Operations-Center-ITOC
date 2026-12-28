@@ -53,7 +53,10 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=int(os.environ.get("ITOC_PORT", 8800)))
     ap.add_argument("--data", help="데이터 디렉터리 (기본 ~/.local/state/itoc)")
     ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--example", action="store_true", help="레벨·배지가 채워진 예시 데이터로 실행 (실제 데이터와 별도 폴더)")
     a = ap.parse_args()
+    if a.example and a.data:
+        ap.error("--example은 자기 폴더를 쓰므로 --data와 함께 쓸 수 없습니다.")
     if os.geteuid() == 0:
         sys.exit("ITOC는 일반 계정으로 실행합니다.")
     if not a.no_build:
@@ -63,8 +66,11 @@ def main() -> None:
     from itoc.api.app import create_app, data_dir
 
     token = secrets.token_urlsafe(24)
-    data = Path(a.data) if a.data else data_dir()
+    data = data_dir().parent / "itoc-example" if a.example else Path(a.data) if a.data else data_dir()
     app = create_app(data, token=token)
+    if a.example:
+        from itoc.core.seed import showcase
+        showcase(app.state.desk)
     print(f"\nITOC 실행 중 · 데이터 {data}")
     print(f"입장 주소: http://127.0.0.1:{a.port}/enter/{token}")
     print("이 주소는 이번 실행에만 쓰입니다. 종료: Ctrl+C\n", flush=True)

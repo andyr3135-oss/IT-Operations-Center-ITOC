@@ -7,6 +7,7 @@ from datetime import date, timedelta
 
 from . import similar
 from .base import KST, OPEN, WORKDAY, Invalid, add_work_hours, is_working, iso, parse, work_time
+from .link import is_auto
 
 LOOKBACK_DAYS = 90
 DRAFT_EVERY = timedelta(days=7)
@@ -23,6 +24,10 @@ class Upkeep:
         now = self.now()
         for t in self.store.q("select * from tickets where status in ('resolved','on_hold')"):
             done = t["status"] == "resolved"
+            # Nobody answers for PLAC: on hold waits for the technician, and a
+            # solved ticket is not completed while the service still fails.
+            if is_auto(t) and (not done or self.link and self.link.still_failing(t["id"])):
+                continue
             col, days = ("confirm_due", s["confirm_days"]) if done else ("hold_due", s["hold_days"])
             due = parse(t[col])
             if due is None:   # waiting since before this rule existed: full time from now
@@ -30,7 +35,7 @@ class Upkeep:
                 continue
             if now >= due:
                 self._auto_close(t, answered=done)
-            elif "reminded" not in (t["flags"] or []) and is_working(now, off) and work_time(now, due, off) <= timedelta(hours=days * WORKDAY) / 2:
+            elif not is_auto(t) and "reminded" not in (t["flags"] or []) and is_working(now, off) and work_time(now, due, off) <= timedelta(hours=days * WORKDAY) / 2:
                 d = due.astimezone(KST)
                 self.store.update("tickets", t["id"], flags=sorted({*(t["flags"] or []), "reminded"}))
                 self.event(t["id"], None, "reminder", f"{'해결되었는지 확인해' if done else '담당자의 질문에 답해'} 주세요. "
@@ -163,6 +168,8 @@ class Upkeep:
             rows, seen, made = [], set(), 0
             for t in self.store.q("select * from tickets where status in ('resolved','closed') and solution!='' "
                                   "and resolved>=? order by id desc limit ?", (since, BATCH)):
+                if is_auto(t):
+                    continue   # guides are for people; server notes stay with the team
                 if t["incident_id"] and t["incident_id"] in seen:
                     continue   # one outage is one occurrence, however many reported it
                 seen.add(t["incident_id"])

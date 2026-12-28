@@ -13,6 +13,7 @@ import { Settings } from "./settings";
 import { TicketPage } from "./ticket";
 import { IncidentPage } from "./incidents";
 import { TeamChat } from "./chat";
+import { Level, useGrowth } from "./growth";
 
 const MODES = {
   employee: { name: "사원", sub: "IT 지원 요청", icon: User, home: "home" },
@@ -31,7 +32,7 @@ function navFor(role: Person["role"], guideTodo: number): Nav[] {
   if (role === "tech")
     return [
       { to: "board", label: "업무 보드", icon: ClipboardList },
-      { to: "stats", label: "내 처리 현황", icon: BarChart3 },
+      { to: "stats", label: "내 성장", icon: BarChart3 },
       { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "반려된 제안" },
     ];
   return [
@@ -130,6 +131,7 @@ export default function App() {
   useEffect(() => {
     if (staff && tick) api.get("/api/chat/unread").then((d) => setGuideTodo(d.guides)).catch(() => {});
   }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const level = useGrowth(session?.me, meta, tick, toast);
   const chatSeen = useCallback(() => setUnread(0), []);
   const [chatOpen, setChatOpen] = useState(false);
   const openChat = useCallback(() => setChatOpen(true), []);
@@ -198,6 +200,7 @@ export default function App() {
             <a className="hud-me" href="#/select" aria-label="사용자 바꾸기">
               <Avatar p={me} size="sm" />
               <b className="who">{me.name}</b>
+              {level != null && <Level n={level} />}
               <LogOut size={15} aria-hidden="true" className="hide-sm" />
             </a>
           </div>

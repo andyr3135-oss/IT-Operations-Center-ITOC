@@ -198,7 +198,7 @@ class Notifier:
             "messenger": {"label": LABEL[m["kind"]]} if m else None,
             "sms": {"sender": "*" * (len(s["sender"]) - 4) + s["sender"][-4:]} if s else None,
             "people": [{**self.desk.public(u), "phone": mask(u["phone"])} for u in
-                       sorted(people.values(), key=lambda u: (("admin", "tech", "employee").index(u["role"]), u["name"]))],
+                       sorted(self.desk.users(), key=lambda u: (("admin", "tech", "employee").index(u["role"]), u["name"]))],
             "requester": self.desk.settings()["sms_requester"],
             "recent": [{"id": r["id"], "channel": r["channel"], "kind": KINDS[r["kind"]], "ticket_id": r["ticket_id"], "status": r["status"],
                         "error": r["error"], "at": r["sent"] or r["created"], "after": r["after"],

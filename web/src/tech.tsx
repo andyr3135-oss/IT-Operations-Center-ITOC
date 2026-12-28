@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { BarChart3, ClipboardList, Inbox, Users } from "lucide-react";
+import { BarChart3, ClipboardList, Inbox, Plus, Users } from "lucide-react";
 import { api, Json, Ticket } from "./api";
+import { GrowthPanels, Level, TechForm } from "./growth";
 import { Incident, IncidentCard } from "./incidents";
 import { Avatar, Empty, Load, Loading, Panel, pct, TicketCard, useApp, useLoad, PageHead } from "./ui";
 
@@ -82,7 +83,9 @@ export function MyStats() {
   const m = d.month;
   return (
     <>
-      <PageHead title="내 처리 현황" count="이번 달" />
+      <PageHead title="내 성장" />
+      <GrowthPanels g={d.growth} />
+      <h2 className="part">이번 달 처리</h2>
       <Numbers m={m} />
       <Panel title="최근 해결한 요청" icon={<BarChart3 size={18} aria-hidden="true" />}>
         <div className="quests">
@@ -109,14 +112,18 @@ export function Numbers({ m }: { m: Json }) {
 
 export function Team() {
   const app = useApp();
+  const [form, setForm] = useState<Json>(null); // "new", or the person being edited
   const [d, , err] = useLoad<Json>("team", (sig) => api.get("/api/admin/team", sig), [app.tick]);
   return (
     <>
-      <PageHead title="담당자 현황" count="이번 달" />
+      <PageHead title="담당자 현황" count="이번 달">
+        <button className="btn primary" onClick={() => setForm("new")}><Plus size={16} aria-hidden="true" />담당자 등록</button>
+      </PageHead>
+      {form && <TechForm key={form.id ?? "new"} who={form === "new" ? null : form} done={() => setForm(null)} />}
       <Panel bodyClass="table">
         {!d ? <Loading err={err} /> : (
           <table>
-            <thead><tr><th>담당자</th><th>근무</th><th>처리 중</th><th>해결</th><th className="hide-sm">목표 시간 준수</th><th className="hide-sm">만족도</th><th className="hide-sm">평균 처리</th><th className="hide-sm">재오픈</th><th className="hide-sm">숙련</th></tr></thead>
+            <thead><tr><th>담당자</th><th>근무</th><th>처리 중</th><th>해결</th><th className="hide-sm">목표 시간 준수</th><th className="hide-sm">만족도</th><th className="hide-sm">평균 처리</th><th className="hide-sm">재오픈</th><th data-growth>레벨</th></tr></thead>
             <tbody>
               {d.items.map((t: Json) => (
                 <tr key={t.id}>
@@ -128,7 +135,7 @@ export function Team() {
                   <td className="num hide-sm">{t.rating ?? "–"}</td>
                   <td className="num hide-sm">{t.avg_hours == null ? "–" : `${t.avg_hours}h`}</td>
                   <td className="num hide-sm">{t.reopened}</td>
-                  <td className="num hide-sm">{t.stage}단계</td>
+                  <td className="num"><button className="btn small ghost" onClick={() => { setForm(t); scrollTo({ top: 0 }); }} title="시작 역량 수정" aria-label={`${t.name} 시작 역량 수정, 레벨 ${t.stage}`}><Level n={t.stage} /></button></td>
                 </tr>
               ))}
             </tbody>

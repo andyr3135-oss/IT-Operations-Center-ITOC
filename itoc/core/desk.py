@@ -18,9 +18,11 @@ from pathlib import Path
 from . import assign, career, triage
 from .base import OPEN, Denied, Invalid, add_work_hours, is_working, iso, next_working, parse, work_time
 from .incidents import Incidents
+from .link import LOGIN as LINK_LOGIN, is_auto
 from .store import Store
 from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 from .duty import Duty
+from .growth import Growth
 from .upkeep import Upkeep
 
 STATUSES = {
@@ -85,7 +87,7 @@ PERF_SQL = "select id, rank, status, created, sla_from, due, resolved, rating, r
 SHOW_MAX = 50   # queue cards on the overview; the counts still cover everything
 
 
-class Desk(Incidents, Upkeep, Duty):
+class Desk(Incidents, Upkeep, Duty, Growth):
     def __init__(self, store: Store, clock=None):
         self.store = store
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -93,10 +95,13 @@ class Desk(Incidents, Upkeep, Duty):
         self._model = None
         self._off = None
         self.notifier = None      # set by the web app once the demo data is in
+        self.link = None          # tickets from PLAC, set by the web app
+        self.access = None        # server work in PTAC, set by the web app
         for k, v in DEFAULT_SETTINGS.items():
             if store.setting(k) is None:
                 store.put_setting(k, v)
         self.office_hours_rule()
+        self.growth_ready()
 
     def now(self) -> datetime:
         return self.clock()
@@ -148,8 +153,8 @@ class Desk(Incidents, Upkeep, Duty):
 
     def users(self, role=None):
         if role:
-            return self.store.q("select * from users where role=? order by name", (role,))
-        return self.store.q("select * from users order by role, name")
+            return self.store.q("select * from users where role=? and login!=? order by name", (role, LINK_LOGIN))
+        return self.store.q("select * from users where login!=? order by role, name", (LINK_LOGIN,))
 
     def public(self, u, full=False):
         if not u:
@@ -157,7 +162,7 @@ class Desk(Incidents, Upkeep, Duty):
         p = {"id": u["id"], "name": u["name"], "role": u["role"], "dept": u["dept"], "title": u["title"],
              "color": u["color"]}
         if u["role"] == "tech":
-            p.update(stage=career.stage(u["points"]), skills=u["skills"], on_shift=bool(u["on_shift"]), max_load=u["max_load"])
+            p.update(stage=career.stage(u["points"]), skills=self.steps(u, self.gained(u["id"]).get(u["id"], {})) if full else None, on_shift=bool(u["on_shift"]), max_load=u["max_load"])
         return p
 
     @staticmethod
@@ -167,14 +172,14 @@ class Desk(Incidents, Upkeep, Duty):
     def tech_stats(self):
         """Inputs for assignment scoring, one dict per technician."""
         today = self.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        out = []
+        out, gained = [], self.gained()
         for u in self.users("tech"):
             open_n = self.store.one(f"select count(distinct coalesce('i' || incident_id, id)) n from tickets where assignee_id=? and status in {OPEN}", (u["id"],))["n"]
             closed = self.store.q("select category, count(*) n from tickets where assignee_id=? and status='closed' group by category", (u["id"],))
             today_n = self.store.one("select count(*) n from events where kind='assigned' and at>=? and json_extract(data,'$.to')=?",
                                      (iso(today), u["id"]))["n"]
             by_cat = {r["category"]: r["n"] for r in closed}
-            out.append({"id": u["id"], "name": u["name"], "skills": u["skills"], "xp": u["points"],
+            out.append({"id": u["id"], "name": u["name"], "skills": self.steps(u, gained.get(u["id"], {})), "xp": u["points"],
                         "on_shift": u["on_shift"], "max_load": u["max_load"], "open": open_n,
                         "closed_by_cat": by_cat, "closed_total": sum(by_cat.values()), "today": today_n})
         return out
@@ -191,7 +196,7 @@ class Desk(Incidents, Upkeep, Duty):
         write for each other (why someone was picked) or the numbers behind it."""
         out = []
         for e in self.events(tid):
-            if e["kind"] == "override":
+            if e["kind"] in ("override", "access", "access_note"):
                 continue
             text = e["text"]
             if e["kind"] == "assigned" and e["data"].get("by") in ("admin", "admin_approved"):
@@ -262,6 +267,8 @@ class Desk(Incidents, Upkeep, Duty):
                            "category": (ai.get("classification") or {}).get("category")}
             v["guides"] = self.guides(t["category"], t["title"] + " " + t["body"], 3)
             v["attachments"] = self.attachments(t["id"])
+            v["can_access"] = bool(self.access and self.access.allowed(user, t))
+            v["link"] = self.link.last(t["id"]) if self.link and is_auto(t) else None
         return v
 
     @staticmethod
@@ -561,13 +568,13 @@ class Desk(Incidents, Upkeep, Duty):
         self._hint(tid)
         return tid
 
-    def _new_ticket(self, user, title, body, urgency, affected, p, now, demo=False):
+    def _new_ticket(self, user, title, body, urgency, affected, p, now, demo=False, flags=(), said="요청을 접수했습니다."):
         tid = self.store.insert(
             "tickets", title=title, body=body, category=p["classification"]["category"], rank=p["rank"], status="new",
             urgency=urgency, affected=affected, requester_id=user["id"], created=iso(now), updated=iso(now),
-            due=self.target(p["rank"], now), flags=["demo"] if demo else [],
+            due=self.target(p["rank"], now), flags=["demo"] if demo else [*flags],
             ai={"classification": p["classification"], "rank_reasons": p["rank_reasons"]})
-        self.event(tid, user["id"], "created", "요청을 접수했습니다.")
+        self.event(tid, user["id"], "created", said)
         return tid
 
     # -- AI dispatch --------------------------------------------------------
@@ -692,7 +699,7 @@ class Desk(Incidents, Upkeep, Duty):
         self.store.update("tickets", tid, category=category, rank=rank, due=due, updated=iso(self.now()))
         self.event(tid, user["id"], "reclassified", (reason or "").strip()[:200],
                    frm=[t["category"], t["rank"]], to=[category, rank])
-        if category != t["category"]:
+        if category != t["category"] and not is_auto(t):
             # A human correction teaches the model more than a routine close.
             self.learn(t["title"] + " " + t["body"], category, "correction", tid, weight=3)
         if t["status"] == "new":
@@ -764,10 +771,11 @@ class Desk(Incidents, Upkeep, Duty):
                 raise Invalid("동시 담당 수는 1~20건입니다.")
             f["max_load"] = n
         if "skills" in patch:
-            sk = {k: int(v) for k, v in patch["skills"].items() if k in CATEGORIES}
-            if any(not 0 <= v <= 5 for v in sk.values()):
-                raise Invalid("숙련도는 0~5입니다.")
-            f["skills"] = {**target["skills"], **sk}
+            # What the person brought along. Work already done stays on top of it.
+            f["skills"] = self.check_skills(patch["skills"], target["skills"])
+            more = career.start_points(f["skills"]) - career.start_points(target["skills"])
+            self.store.x("update users set points=max(0, points+?) where id=?", (more, uid))
+            self.audit(user, None, "tech_skills", f"{uid} {target['name']}")
         self.store.update("users", uid, **f)
         if f.get("on_shift") == 0 and self.settings()["reassign_off_shift"]:
             self.hand_off(uid)
@@ -841,7 +849,7 @@ class Desk(Incidents, Upkeep, Duty):
             if not note:
                 raise Invalid("요청자에게 무엇이 필요한지 적어 주세요.")
             self.store.update("tickets", tid, status="on_hold", updated=now, flags=self._without(t, "reminded"),
-                              hold_due=self.answer_by("hold_days"))
+                              hold_due=None if is_auto(t) else self.answer_by("hold_days"))
             self.event(tid, user["id"], "hold", note[:500])
             self.alert("question", tid)
         elif action == "resolve":
@@ -872,6 +880,7 @@ class Desk(Incidents, Upkeep, Duty):
             if not why:
                 raise Invalid("무엇이 아직 안 되는지 적어 주세요.")
             again = {}
+            self.take_back(t)
             if t["status"] == "closed":   # days later: a fresh target time, not an instant breach
                 again = {"sla_from": now, "due": self.target(t["rank"], self.now()), "closed": None, "rating": None}
             drop = ("reminded", "auto_closed", "no_reply") + (("warn", "breach") if again else ())
@@ -896,12 +905,11 @@ class Desk(Incidents, Upkeep, Duty):
         counted = self.store.one("select 1 from events where ticket_id=? and kind='closed' and json_extract(data,'$.counted')=1", (t["id"],))
         self.store.update("tickets", t["id"], status="closed", closed=iso(now), rating=rating, updated=iso(now), confirm_due=None)
         self.event(t["id"], requester["id"] if requester else None, "closed", text or f"만족도 {rating}/5", rating=rating, counted=1)
+        self.credit(t)
         if counted:
-            return   # opened again and completed again: experience and learning count once
-        if t["assignee_id"]:
-            # Experience feeds routing only (who may take P1/P2).
-            self.store.x("update users set points=points+? where id=?", (career.POINTS[t["rank"]], t["assignee_id"]))
-        self.learn(t["title"] + " " + t["body"], t["category"], "closed", t["id"])
+            return   # opened again and completed again: learned from once
+        if not is_auto(t):   # log lines are not how people describe a problem
+            self.learn(t["title"] + " " + t["body"], t["category"], "closed", t["id"])
 
     def audit(self, user, tid, action, detail=""):
         self.store.insert("audit", user_id=user["id"] if user else None, ticket_id=tid, action=action,
@@ -932,7 +940,7 @@ class Desk(Incidents, Upkeep, Duty):
 
     def my_stats(self, user):
         self.require(user, "tech")
-        return {"me": self.public(self.user(user["id"])), "month": self.performance(user["id"], self.month_start()),
+        return {"me": self.public(self.user(user["id"])), "growth": self.growth(user), "month": self.performance(user["id"], self.month_start()),
                 "recent": [self.view(t, user) for t in self.store.q(
                     LIST_SQL + " where assignee_id=? and status in ('resolved','closed') order by resolved desc limit 8",
                     (user["id"],))]}
@@ -940,7 +948,8 @@ class Desk(Incidents, Upkeep, Duty):
     def team_stats(self, user):
         self.require(user, "admin")
         since = self.month_start()
-        return {"since": since, "items": [{**self.public(u), **self.performance(u["id"], since)} for u in self.users("tech")]}
+        return {"since": since, "items": [{**self.public(u, full=True), "start": {c: u["skills"].get(c, 0) for c in CATEGORIES}, "points": u["points"],
+                                          **self.performance(u["id"], since)} for u in self.users("tech")]}
 
     # -- team chat ----------------------------------------------------------
     # One room shared by IT staff and admins to coordinate. Employees have no
