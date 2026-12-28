@@ -1,5 +1,5 @@
 import { ReactNode, useState } from "react";
-import { Check, Copy, KeyRound, Radar, SquareTerminal, Unplug } from "lucide-react";
+import { ChartNoAxesCombined, Check, Copy, KeyRound, Radar, SquareTerminal, Unplug } from "lucide-react";
 import { api, Json } from "./api";
 import { ago, clock, Empty, Loading, Panel, tno, useApp, useLoad } from "./ui";
 
@@ -11,6 +11,7 @@ export function LinkPage() {
   const app = useApp();
   const plac = useLoad<View<Row>>("link", (sig) => api.get("/api/link", sig), [app.tick]);
   const ptac = useLoad<View<Visit>>("access", (sig) => api.get("/api/access", sig), [app.tick]);
+  const pdas = useLoad<View<never>>("report", (sig) => api.get("/api/report", sig), [app.tick]);
   return (
     <div className="stack">
       <div className="split">
@@ -48,6 +49,9 @@ export function LinkPage() {
             </ul>
           )}
         </Panel>
+      </div>
+      <div className="split">
+        <Partner name="PDAS" path="/api/report" load={pdas} icon={<ChartNoAxesCombined size={18} aria-hidden="true" />} paste="PDAS 프로젝트 화면의 ‘PIOC 연결’" off="월간 보고서를 PDAS로 보낼 수 없게 됩니다." />
       </div>
     </div>
   );

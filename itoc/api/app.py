@@ -25,6 +25,7 @@ from itoc.core.career import BADGES, MIN_STAGE, POINTS, SKILLS, START_POINTS, TI
 from itoc.core.access import Access
 from itoc.core.link import LOGIN as LINK_LOGIN, MAX_BODY as LINK_MAX, Link
 from itoc.core.notify import Notifier
+from itoc.core.report import Report
 from itoc.core.store import Store
 from itoc.core.base import WORK_END, WORK_START
 from itoc.core.triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
@@ -47,6 +48,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     notifier = desk.notifier = Notifier(desk, data / "notify.json")
     link = desk.link = Link(desk, data / "link.json")
     access = desk.access = Access(desk, data / "access.json")
+    report = desk.report = Report(desk, data / "report.json")
     token = token or secrets.token_urlsafe(24)
     sessions: dict[str, dict] = {}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -424,6 +426,27 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def access_remove(request: Request):
         return access.remove(me(request))
 
+    @app.get("/api/report")
+    def report_view(request: Request):
+        return report.view(me(request))
+
+    @app.post("/api/report/key")
+    def report_key(request: Request):
+        return report.new_key(me(request))
+
+    @app.post("/api/report/remove")
+    def report_remove(request: Request):
+        return report.remove(me(request))
+
+    @app.get("/api/report/months")
+    def report_months(request: Request):
+        return report.months(me(request))
+
+    @app.post("/api/report/open")
+    async def report_open(request: Request):
+        u, b = me(request), await request.json()
+        return report.grant(u, b.get("month"))
+
     @app.post("/api/tickets/{tid}/access")
     def ticket_access(request: Request, tid: int):
         return access.grant(me(request), tid)
@@ -446,6 +469,10 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.post("/link/v1/access")
     async def link_access(request: Request):
         return await signed(request, access)
+
+    @app.post("/link/v1/report")
+    async def link_report(request: Request):
+        return await signed(request, report)
 
     @app.post("/api/admin/simulate")
     async def simulate(request: Request):

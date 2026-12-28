@@ -1,11 +1,53 @@
 import { useState } from "react";
-import { BellRing, Siren, Check, Power, Radar, Sparkles, TriangleAlert, Users, Bot } from "lucide-react";
+import { BellRing, FileText, Siren, Check, Power, Radar, Sparkles, TriangleAlert, Users, Bot } from "lucide-react";
 import { api, Json, Ticket } from "./api";
 import { Incident, IncidentCard, Suggestion } from "./incidents";
 import { Avatar, Empty, Loading, Panel, Prio, Status, TicketCard, Timer, useApp, useLoad, tno, Load, PageHead } from "./ui";
 
+/** Pick a month; PDAS opens with its report. */
+function MonthlyReport({ close }: { close: () => void }) {
+  const app = useApp();
+  const [d, , err] = useLoad<Json>("report-months", (sig) => api.get("/api/report/months", sig), [app.tick]);
+  const [month, setMonth] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!d) return <Loading err={err} />;
+  const chosen = month || d.months[0]?.month;
+  const open = async () => {
+    // Opened inside the click so that the browser allows it.
+    const tab = window.open("", "pdas");
+    setBusy(true);
+    try {
+      const { url } = await api.post("/api/report/open", { month: chosen });
+      if (tab) { tab.location.href = url; close(); }
+      else { app.toast("브라우저가 새 탭을 막았습니다. 이 주소의 팝업을 허용하세요.", "bad"); setBusy(false); }
+    } catch (e) {
+      try { if (tab?.location.href === "about:blank") tab.close(); } catch { /* PDAS is open there: leave it */ }
+      app.toast((e as Error).message, "bad");
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="월간 보고서" icon={<FileText size={18} aria-hidden="true" />} className="glow">
+      <div className="row between">
+        <label className="row"><b>대상 달</b>
+          <select className="month" value={chosen || ""} onChange={(e) => setMonth(e.target.value)}>
+            {d.months.map((m: Json) => <option key={m.month} value={m.month}>{m.month.replace("-", "년 ")}월 · 접수 {m.count}건</option>)}
+          </select>
+        </label>
+        <span className="row">
+          <button className="btn ghost" onClick={close}>취소</button>
+          {d.linked
+            ? <button className="btn primary" disabled={busy || !chosen} onClick={open}>PDAS에서 열기</button>
+            : <a className="btn primary" href="#/settings/link">PDAS 연결하기</a>}
+        </span>
+      </div>
+    </Panel>
+  );
+}
+
 export function Control() {
   const app = useApp();
+  const [report, setReport] = useState(false);
   const [o, , err] = useLoad<Json>("overview", (sig) => api.get("/api/admin/overview", sig), [app.tick], 20000);
   if (!o) return <Loading err={err} />;
   const s = o.settings;
@@ -23,6 +65,7 @@ export function Control() {
   return (
     <>
       <PageHead title="운영 현황">
+        <button className="btn small" aria-expanded={report} onClick={() => setReport(!report)}><FileText size={14} aria-hidden="true" />월간 보고서</button>
         <button className="btn small" onClick={() => run(api.post("/api/admin/simulate", { count: 3 }), "시연용 요청 3건이 접수되었습니다.")}>
           <Sparkles size={14} aria-hidden="true" />시연 요청 3건
         </button>
@@ -35,6 +78,7 @@ export function Control() {
           자동 배정 {s.ai_enabled ? "켜짐" : "꺼짐"}
         </label>
       </PageHead>
+      {report && <MonthlyReport close={() => setReport(false)} />}
       {!s.ai_enabled && (
         <div className="callout bad notify-warn" role="status"><Power size={16} aria-hidden="true" /><b>자동 배정 중지 · 새 요청은 관리자가 배정합니다</b></div>
       )}

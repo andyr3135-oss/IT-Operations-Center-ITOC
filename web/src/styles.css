@@ -607,3 +607,6 @@ a.tag { text-decoration: none; }
   .skills, .badges { grid-template-columns: minmax(0, 1fr); }
   .hud-me .lv { display: none; }
 }
+
+/* monthly report: pick a month */
+select.month { width: auto; min-width: 220px; }

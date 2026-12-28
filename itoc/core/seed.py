@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 from datetime import datetime, timedelta, timezone
 
+from .base import KST
 from .desk import Desk, iso
 
 PEOPLE = [
@@ -207,7 +208,9 @@ def showcase(desk: Desk) -> None:
                 # P1 first, in the engineer's main field; the rest spread evenly up to three days ago.
                 rank = "S" if i < urgent else "B" if i % 2 else "C"
                 order = (i * 37) % len(cats)
-                start = now - timedelta(days=3 + order * 150 / len(cats), minutes=i * 7 % 50)
+                start = (now - timedelta(days=3 + order * 150 / len(cats))).astimezone(KST)
+                start -= timedelta(days=max(0, start.weekday() - 4))  # a working day, in office hours
+                start = start.replace(hour=(9, 10, 13, 14, 15, 16)[i % 6], minute=i * 7 % 50, second=0, microsecond=0)
                 begun, done, closed = (start + timedelta(minutes=m) for m in (4, 25 + i % 20, 60))
                 title, body = PAST[cat][i % len(PAST[cat])]
                 who = staff[i % len(staff)]["id"]

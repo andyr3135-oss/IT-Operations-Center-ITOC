@@ -182,6 +182,14 @@ IT 담당자와 관리자가 함께 쓰는 메신저 방이 하나 있다. 화�
 - PTAC에서 적은 처리 결과는 해결 보고나 작업 메모로 들어온다. 서버 접속과 작업 메모는 요청한 사원에게 보이지 않는다.
 - 터미널에 입력하거나 나온 내용은 받지 않는다.
 
+### 월간 보고서
+
+[PDAS](https://github.com/andyr3135-oss/Data-Studio)를 연결하면 관리자의 **운영 현황 → 월간 보고서**에서 달을 골라 PDAS 보고서로 연다. **설정 → 연결**에서 만든 PDAS 키를 PDAS **프로젝트 → PIOC 연결**에 붙여 넣는다.
+
+- 그 달과 앞선 다섯 달에 접수하거나 끝낸 요청, 아직 처리 중인 요청을 표로 넘긴다. 진행 중인 달도 볼 수 있다.
+- 번호, 날짜, 분야, 우선순위, 상태, 접수 경로, 처리 시간, 목표 시간 준수, 만족도, 다시 열린 횟수, 서버 접속 횟수만 보낸다. 사람 이름, 제목, 내용, 서버 이름은 보내지 않는다.
+- 버튼은 10분 동안 한 번만 쓸 수 있는 번호를 만든다. PDAS에 먼저 들어와 있어야 한다.
+
 ### 사진 첨부
 
 - 휴대폰에서 **사진 찍기**는 후면 카메라를 바로 연다(`capture="environment"`). **사진 선택**은 앨범에서 여러 장을 고른다.
@@ -238,9 +246,10 @@ scripts/     아이콘과 README 화면 생성
 ## 검증
 
 ```bash
-.venv/bin/python -m unittest discover -v     # 156건
+.venv/bin/python -m unittest discover -v     # 174건
 .venv/bin/python -m tests.check_browser      # 흐름(사진·팀 대화·가이드·장애 묶기·자동 완료 포함) + 4개 해상도 × 2개 테마
                                              # --theme, --width로 나눠 동시에 돌릴 수 있다
+.venv/bin/python -m tests.check_report       # PDAS와 연결부터 보고서 인쇄까지 (~/data-studio 필요)
 .venv/bin/python -m tests.check_stability    # 서버 끊김·복구, 느린 응답, 화면 오류, 바뀐 추천, 재시작
 ```
 
