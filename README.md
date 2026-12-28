@@ -19,6 +19,8 @@ PIOC · IT Operations Center
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
 
+**발표 자료** · [PIOC PPT](docs/presentation/PIOC.pptx) · [PDF](docs/presentation/PIOC.pdf) (12장, 시연 영상은 PPT에 포함)
+
 **네 제품이 이어지는 흐름** · PLAC 감지 → PIOC 접수 → PTAC 처리 → PDAS 보고서
 
 <p align="center"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/screenshots/four-products-demo.gif" alt="PLAC가 멈춘 웹 서비스를 찾아 PIOC에 접수하고, 담당자가 PTAC로 고친 뒤 PDAS 월간 보고서에 집계되는 시연"></p>
