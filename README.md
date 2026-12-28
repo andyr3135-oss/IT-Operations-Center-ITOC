@@ -19,6 +19,12 @@ PIOC · IT Operations Center
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
 
+**네 제품이 이어지는 흐름** · PLAC 감지 → PIOC 접수 → PTAC 처리 → PDAS 보고서
+
+<p align="center"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/screenshots/four-products-demo.gif" alt="PLAC가 멈춘 웹 서비스를 찾아 PIOC에 접수하고, 담당자가 PTAC로 고친 뒤 PDAS 월간 보고서에 집계되는 시연"></p>
+
+격리한 시험 서버와 가상 데이터로 촬영했고 기다리는 시간은 줄였습니다.
+
 > [!NOTE]
 > 인프라 학습 과정의 네 번째 제품입니다(① PLAC → ② PTAC → ③ PDAS → **④ PIOC**). 화면에 나오는 사람과 요청은 모두 가상입니다.
 
