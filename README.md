@@ -19,7 +19,7 @@ PIOC · IT Operations Center
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
 
-**발표 자료** · [PIOC PPT](docs/presentation/PIOC.pptx) · [PDF](docs/presentation/PIOC.pdf) (12장, 시연 영상은 PPT에 포함)
+**발표 자료** · [PIOC PPT](docs/presentation/PIOC.pptx) · [PDF](docs/presentation/PIOC.pdf) (19장, 시연 영상은 PPT에 포함, 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard))
 
 **네 제품이 이어지는 흐름** · PLAC 감지 → PIOC 접수 → PTAC 처리 → PDAS 보고서
 
