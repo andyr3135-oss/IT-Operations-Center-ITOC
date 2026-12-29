@@ -8,6 +8,7 @@ it). Roles are enforced in itoc.core.desk, not in the browser.
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import secrets
 import threading
@@ -23,7 +24,8 @@ from itoc.core.desk import MAX_PHOTO, MAX_PHOTOS, POLICIES, STATUSES, Denied, De
 from itoc.core.assign import DEFAULT_WEIGHTS, FACTOR_LABELS
 from itoc.core.career import BADGES, MIN_STAGE, POINTS, SKILLS, START_POINTS, TIERS
 from itoc.core.access import Access
-from itoc.core.link import LOGIN as LINK_LOGIN, MAX_BODY as LINK_MAX, Link
+from itoc.core.aiguard import Guard
+from itoc.core.link import MAX_BODY as LINK_MAX, Link
 from itoc.core.notify import Notifier
 from itoc.core.report import Report
 from itoc.core.store import Store
@@ -31,6 +33,8 @@ from itoc.core.base import WORK_END, WORK_START
 from itoc.core.triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 
 WEB = Path(__file__).resolve().parents[2] / "web" / "dist"
+GUARD = WEB.parents[1] / "guard" / "pioc_guard.py"
+LOCAL = {"127.0.0.1", "localhost", "[::1]", "testserver"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
        "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -49,6 +53,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     link = desk.link = Link(desk, data / "link.json")
     access = desk.access = Access(desk, data / "access.json")
     report = desk.report = Report(desk, data / "report.json")
+    ai = desk.ai = Guard(desk, data / "guard.json")
     token = token or secrets.token_urlsafe(24)
     sessions: dict[str, dict] = {}
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -68,11 +73,15 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
                 if request.headers.get("x-itoc") != "1" or (origin and origin != f"{request.url.scheme}://{request.url.netloc}"):
                     return JSONResponse({"error": "요청을 확인할 수 없습니다(CSRF)."}, status_code=403)
             request.state.session = s
+        elif path.startswith("/open/"):   # no session: only this PC's own page may ask
+            origin = request.headers.get("origin")
+            if request.url.hostname not in LOCAL or request.headers.get("x-itoc") != "1" or (origin and origin != f"{request.url.scheme}://{request.url.netloc}"):
+                return JSONResponse({"error": "요청을 확인할 수 없습니다."}, status_code=403)
         res = await call_next(request)
         res.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
                             "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
                             "Permissions-Policy": "camera=(), microphone=(), geolocation=()"})
-        if path.startswith("/api/"):
+        if path.startswith(("/api/", "/open/")):
             res.headers["Cache-Control"] = "no-store"
         return res
 
@@ -114,7 +123,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
             raise Denied("시연 모드에서만 사람을 바꿀 수 있습니다.")
         body = await request.json()
         u = desk.user(int(body.get("user_id", 0)))
-        if not u or u["login"] == LINK_LOGIN:
+        if not u or u["login"].startswith("@"):
             raise Invalid("사람을 찾을 수 없습니다.")
         request.state.session["user_id"] = u["id"]
         return {"me": desk.public(u, full=True)}
@@ -330,7 +339,7 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.get("/api/chat/unread")
     def chat_unread(request: Request):
         u = me(request)
-        return {"n": desk.chat_unread(u), "guides": desk.guide_todo(u)}
+        return {"n": desk.chat_unread(u), "guides": desk.guide_todo(u), "ai": ai.waiting() if u["role"] == "admin" else 0}
 
     @app.get("/api/admin/overview")
     def overview(request: Request):
@@ -473,6 +482,105 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     @app.post("/link/v1/report")
     async def link_report(request: Request):
         return await signed(request, report)
+
+    @app.post("/link/v1/guard")
+    async def link_guard(request: Request):
+        return await signed(request, ai)
+
+    # -- safe use of AI -------------------------------------------------------------
+    @app.get("/open/ai/manual")
+    def ai_manual():
+        return ai.manual()
+
+    @app.get("/open/ai/ask")
+    def ai_ask(q: str = ""):
+        return ai.ask(q)
+
+    @app.post("/open/ai/report")
+    async def ai_report(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > LINK_MAX:
+                return JSONResponse({"error": "내용이 너무 깁니다."}, status_code=413)
+        try:
+            b = json.loads(bytes(raw))
+        except (ValueError, RecursionError):
+            b = None
+        if not isinstance(b, dict):
+            raise Invalid("내용을 읽을 수 없습니다.")
+        return await run_in_threadpool(ai.report, b)
+
+    @app.get("/pioc_guard.py")
+    def ai_program():
+        return FileResponse(GUARD, media_type="text/x-python", filename="pioc_guard.py", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/ai")
+    def ai_page(request: Request):
+        return ai.page(me(request))
+
+    # Reading this PC needs the entry token, not a chosen person. These wait for a program, so no async.
+    @app.post("/api/ai/look")
+    def ai_look():
+        return ai.look()
+
+    @app.post("/api/ai/look/{given}/send")
+    def ai_send(given: str):
+        return ai.send_look(given)
+
+    @app.post("/api/ai/look/{given}/request")
+    async def ai_request(request: Request, given: str):
+        b = await request.json()
+        return await run_in_threadpool(ai.request_seen, given, b.get("fingerprints"))
+
+    @app.get("/api/ai/skills/{sid}/content")
+    def ai_content(request: Request, sid: int):
+        return ai.content(me(request), sid)
+
+    @app.post("/api/ai/approve")
+    async def ai_approve(request: Request):
+        u, b = me(request), await request.json()
+        return await run_in_threadpool(ai.approve_many, u, b.get("ids"), b.get("reason", ""))
+
+    @app.post("/api/ai/skills/{sid}/room")
+    def ai_room(request: Request, sid: int):
+        return ai.room(me(request), sid)
+
+    @app.post("/api/ai/try")
+    def ai_try(request: Request):
+        return ai.separation(me(request))
+
+    @app.get("/api/ai/gate")
+    def ai_gate(request: Request):
+        return ai.gate(me(request))
+
+    @app.post("/api/ai/gate")
+    async def ai_gate_set(request: Request):
+        u, b = me(request), await request.json()
+        if type(b.get("on")) is not bool:
+            raise Invalid("on 값이 올바르지 않습니다.")
+        return await run_in_threadpool(ai.gate, u, b["on"], request.url.port or 80)
+
+    @app.post("/api/ai/skills/{sid}")
+    async def ai_decide(request: Request, sid: int):
+        u, b = me(request), await request.json()
+        return await run_in_threadpool(ai.decide, u, sid, b.get("status"), b.get("reason", ""))
+
+    @app.post("/api/ai/manual")
+    async def ai_save(request: Request):
+        return ai.save_manual(me(request), await request.json())
+
+    @app.get("/api/guard")
+    def guard_view(request: Request):
+        return ai.view(me(request))
+
+    @app.post("/api/guard/key")
+    def guard_key(request: Request):
+        return ai.new_key(me(request))
+
+    @app.post("/api/guard/remove")
+    def guard_remove(request: Request):
+        return ai.remove(me(request))
 
     @app.post("/api/admin/simulate")
     async def simulate(request: Request):

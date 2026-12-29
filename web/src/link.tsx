@@ -1,5 +1,5 @@
 import { ReactNode, useState } from "react";
-import { ChartNoAxesCombined, Check, Copy, KeyRound, Radar, SquareTerminal, Unplug } from "lucide-react";
+import { ChartNoAxesCombined, Check, Copy, KeyRound, Radar, ShieldAlert, SquareTerminal, Unplug } from "lucide-react";
 import { api, Json } from "./api";
 import { ago, clock, Empty, Loading, Panel, tno, useApp, useLoad } from "./ui";
 
@@ -12,6 +12,7 @@ export function LinkPage() {
   const plac = useLoad<View<Row>>("link", (sig) => api.get("/api/link", sig), [app.tick]);
   const ptac = useLoad<View<Visit>>("access", (sig) => api.get("/api/access", sig), [app.tick]);
   const pdas = useLoad<View<never>>("report", (sig) => api.get("/api/report", sig), [app.tick]);
+  const guard = useLoad<View<never>>("guard", (sig) => api.get("/api/guard", sig), [app.tick]);
   return (
     <div className="stack">
       <div className="split">
@@ -52,6 +53,7 @@ export function LinkPage() {
       </div>
       <div className="split">
         <Partner name="PDAS" path="/api/report" load={pdas} icon={<ChartNoAxesCombined size={18} aria-hidden="true" />} paste="PDAS 프로젝트 화면의 ‘PIOC 연결’" off="월간 보고서를 PDAS로 보낼 수 없게 됩니다." />
+        <Partner name="PC 문지기" path="/api/guard" load={guard} icon={<ShieldAlert size={18} aria-hidden="true" />} paste="python3 pioc_guard.py install 을 치고" off="문지기는 마지막 승인 목록으로 계속 막습니다. 새 승인과 기록은 닿지 않습니다." />
       </div>
     </div>
   );

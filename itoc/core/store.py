@@ -68,6 +68,14 @@ create table if not exists access_sessions(
   id text primary key, work_id text not null references access_works(id), ticket_id integer not null references tickets(id),
   user_id integer not null references users(id), server text not null, opened text not null, closed text, seconds real, ending text);
 create table if not exists access_results(id text primary key, work_id text not null references access_works(id), at text not null);
+create table if not exists ai_skills(
+  id integer primary key, name text not null, fingerprint text unique not null, host text not null, files integer not null, status text not null,
+  data text not null default '{}', created text not null, decided text, decided_by integer, reason text not null default '');
+create table if not exists ai_texts(skill_id integer primary key references ai_skills(id) on delete cascade, body blob not null);
+create table if not exists ai_blocks(
+  id text primary key, host text not null, what text not null, name text not null, fingerprint text not null, why text not null, at text not null);
+create table if not exists ai_checks(
+  host text primary key, at text not null, level text not null, dirs integer not null, data text not null, ticket_id integer references tickets(id));
 create table if not exists credits(
   ticket_id integer primary key references tickets(id) on delete cascade, user_id integer not null references users(id),
   category text not null, points integer not null, at text not null);

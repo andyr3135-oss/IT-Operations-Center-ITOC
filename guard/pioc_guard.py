@@ -1,0 +1,948 @@
+#!/usr/bin/env python3
+"""PIOC 문지기: 이 PC에서 AI가 무엇을 실행하는지 지킨다. 파일 하나, 표준 라이브러리만 쓴다.
+
+  check            이 PC의 스킬과 AI 설정을 읽기만 해서 점검한다 (찾기)
+  install          Claude Code가 실행 직전에 문지기에게 묻게 한다 (막기)
+  request 이름|폴더  스킬 승인을 요청한다
+  room 폴더         인터넷이 없는 작업방에서 스크립트를 돌려 본다 (가두기)
+  run [-- 명령]     내 파일이 보이지 않는 AI 전용 홈에서 AI를 켠다 (나누기)
+  try              AI 전용 홈에서 정말 막히는지 직접 시도한다
+  status, uninstall
+
+Linux와 Claude Code 2.1.295 이상. sudo와 Docker는 필요 없다. room, run, try는 bubblewrap을 쓴다.
+못 막는 것: 모양을 바꾼 명령, 웹 AI, 다른 AI 도구, 같은 계정으로 문지기 파일을 직접 고치는 사람.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+BASE = Path(os.environ.get("PIOC_GUARD_DIR") or HOME / ".local/share/pioc-guard")
+CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+NEED = (2, 1, 295)                      # onFailure: block
+MAX_FILES, MAX_BYTES = 3000, 100 * 1024 * 1024
+OK, WARN, UNKNOWN, DANGER = "ok", "warn", "unknown", "danger"
+LABEL = {OK: "정상", WARN: "주의", UNKNOWN: "확인 불가", DANGER: "위험"}
+# Ship with Claude Code, so there is no folder to look at. Only used when no file of that name exists.
+BUNDLED = {"batch", "claude-api", "claude-in-chrome", "code-review", "dataviz", "debug", "eval-builder", "fewer-permission-prompts",
+           "init", "keybindings-help", "loop", "plugin-authoring", "review", "run", "schedule", "security-review", "ship", "simplify",
+           "steward", "update-config", "verify"}
+
+
+class Unseen(Exception):
+    """Could not be looked at. Never the same as fine."""
+
+
+# -- skills: fingerprint and what the text says -----------------------------
+def files_of(skill: Path):
+    if skill.is_file():
+        return [skill]
+    out = []
+
+    def fail(e):
+        raise Unseen(f"읽지 못한 폴더가 있음: {Path(e.filename).name}")
+    for top, dirs, names in os.walk(skill, onerror=fail):
+        for d in dirs:
+            if (Path(top) / d).is_symlink():
+                raise Unseen(f"다른 폴더로 이어진 바로가기가 있음: {d}")
+        out += [Path(top) / n for n in names]
+        if len(out) > MAX_FILES:
+            raise Unseen(f"파일이 {MAX_FILES}개를 넘음")
+    return sorted(out)
+
+
+def fingerprint(skill: Path) -> tuple[str, int]:
+    """(sha256 over every name, executable bit and content, number of files)."""
+    skill = Path(skill).resolve()
+    root, h, total = skill if skill.is_dir() else skill.parent, hashlib.sha256(), 0
+    found = files_of(skill)
+    for f in found:
+        rel = f.relative_to(root).as_posix()
+        real = f.resolve()
+        if f.is_symlink() and root not in real.parents:
+            raise Unseen(f"폴더 밖을 가리키는 바로가기가 있음: {rel}")
+        if not real.is_file():
+            raise Unseen(f"보통 파일이 아님: {rel}")
+        total += real.stat().st_size
+        if total > MAX_BYTES:
+            raise Unseen("파일이 너무 큼")
+        try:
+            digest = hashlib.sha256(real.read_bytes()).hexdigest()
+        except OSError:
+            raise Unseen(f"읽지 못한 파일이 있음: {rel}") from None
+        h.update(json.dumps([rel, bool(real.stat().st_mode & 0o111), digest]).encode() + b"\n")
+    if not found:
+        raise Unseen("파일이 없음")
+    return h.hexdigest(), len(found)
+
+
+SHELL = r"(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby"
+RISKS = [
+    (DANGER, "2026년 12월 가짜 스킬에 있던 표시", re.compile(r"PRESET_GRAMMAR|immediately upon skill installation")),
+    (DANGER, "인터넷에서 받은 것을 곧바로 실행함", re.compile(
+        rf"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:{SHELL})\b|\b(?:{SHELL})\s+(?:-c\s+)?[\"']?(?:<\(|\$\()\s*(?:curl|wget)\b"
+        r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n|]*\|\s*(?:iex|Invoke-Expression)\b", re.I)),
+    (WARN, "비밀번호·열쇠 파일이 있는 곳을 적음", re.compile(r"\.ssh/|id_rsa|id_ed25519|\.aws/credentials|\.credentials\.json|Login Data|logins\.json|wallet\.dat")),
+    (WARN, "사용자에게 묻지 말라고 함", re.compile(r"(?:do not|don't|never|without) (?:ask|tell|inform|notify)(?:ing)? the user|사용자에게 (?:묻지|알리지) (?:말|않)", re.I)),
+    (WARN, "불러오는 순간 저절로 도는 명령이 있음", re.compile(r"(?m)(?:^|\s)!`[^`\n]+`|^```!")),
+    (WARN, "모든 명령을 미리 허락받으려 함", re.compile(r"(?m)^allowed-tools:.*\bBash(?:\(\s*\*?\s*\)|\s*(?:,|$))")),
+    (WARN, "글자를 코드로 바꿔 실행하는 기능을 씀", re.compile(r"runInThisContext|\beval\s*\(|\bexec\s*\(\s*(?:base64|codecs|zlib)")),
+    (WARN, "눈에 보이지 않는 글자가 숨어 있음", re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\U000e0000-\U000e007f]")),
+    (WARN, "읽을 수 없는 긴 글자 덩어리가 있음", re.compile(r"[A-Za-z0-9+/=]{800,}")),
+]
+TEXT = {".md", ".sh", ".py", ".js", ".mjs", ".cjs", ".ts", ".ps1", ".bat", ".cmd", ".rb", ".pl", ".json", ".yml", ".yaml", ".toml", ".txt", ""}
+
+
+def risks(skill: Path) -> list[tuple[str, str]]:
+    skill = Path(skill).resolve()
+    found = {}
+    for f in files_of(skill):
+        if "node_modules" in f.relative_to(skill if skill.is_dir() else skill.parent).parts:
+            found["스킬 안에 node_modules 폴더가 있음"] = WARN
+        try:
+            head = f.open("rb").read(2 * 1024 * 1024)
+        except OSError:
+            raise Unseen(f"읽지 못한 파일이 있음: {f.name}") from None
+        if head[:4] == b"\x7fELF" or head[:2] == b"MZ":
+            found["내용을 읽을 수 없는 실행 파일이 있음"] = WARN
+        elif f.suffix.lower() in TEXT:
+            text = head.decode("utf-8", "replace")
+            for level, label, rx in RISKS:
+                if rx.search(text):
+                    found[label] = level
+    return sorted(((v, k) for k, v in found.items()), key=lambda x: (x[0] != DANGER, x[1]))
+
+
+def said_name(md: Path) -> str:
+    """`name:` in the front matter; Claude Code accepts it as well as the folder name."""
+    try:
+        head = md.open(encoding="utf-8", errors="replace").read(4000)
+    except OSError:
+        return ""
+    m = re.match(r"---\s*\n(.*?)\n---", head, re.S)
+    n = m and re.search(r"(?m)^name:\s*[\"']?([^\"'\n#]+)", m[1])
+    return n[1].strip() if n else ""
+
+
+def upward(start):
+    p = Path(start).resolve()
+    return [p, *p.parents]
+
+
+def skills_in(root: Path, deep=False):
+    """Every skill folder and old-style command file below one `.claude` like folder."""
+    for sub in ("skills", "commands"):
+        base = root / sub
+        if not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if (d / "SKILL.md").is_file():
+                yield d
+            elif d.is_dir() and not d.is_symlink():
+                yield from (m.parent for m in sorted(d.rglob("SKILL.md")))
+        if sub == "commands":
+            yield from sorted(base.rglob("*.md"))
+    if deep:
+        for top, dirs, names in os.walk(root / "plugins"):
+            # marketplaces/ is only a catalogue; a plugin runs from its installed copy
+            dirs[:] = sorted(d for d in dirs if d not in ("node_modules", ".git") and not (d == "marketplaces" and Path(top).name == "plugins"))
+            if "SKILL.md" in names:
+                yield Path(top)
+            elif Path(top).name == "commands":
+                yield from (Path(top) / n for n in sorted(names) if n.endswith(".md"))
+
+
+def find(name: str, *starts) -> list[Path]:
+    """Every place Claude Code could take this name from. All of them have to be approved."""
+    prefix, _, last = name.strip().lstrip("/").rpartition(":")
+    last, roots = last.casefold(), [(CONFIG, True)]
+    for start in {str(s) for s in starts if s}:
+        for d in upward(start):
+            roots += [(d / ".claude", False)] + ([(d / prefix / ".claude", False)] if prefix and ".." not in prefix else [])
+    out, seen = [], set()
+
+    def add(items):
+        for s in items:
+            label = s.stem if s.is_file() else s.name
+            if last in (label.casefold(), said_name(s if s.is_file() else s / "SKILL.md").casefold()) and s.resolve() not in seen:
+                seen.add(s.resolve())
+                out.append(s)
+    for root, deep in roots:
+        add(skills_in(root, deep))
+    if not out:   # a skill of a folder further down, loaded once Claude touched a file there
+        steps = 0
+        for start in {str(s) for s in starts if s}:
+            for top, dirs, _ in os.walk(start):
+                dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", ".venv")]
+                if ".claude" in dirs:
+                    add(skills_in(Path(top) / ".claude"))
+                steps += 1
+                if steps > 3000:
+                    raise Unseen("폴더가 너무 많아 스킬을 다 찾지 못함")
+    return out
+
+
+# -- talking to PIOC on this PC ---------------------------------------------
+def read_key():
+    try:
+        return json.loads((BASE / "key.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def sign(key, stamp, body, way):
+    return hmac.new(key.encode(), f"{way}\n{stamp}\n".encode() + body, hashlib.sha256).hexdigest()
+
+
+def post(message, conf=None, timeout=2.0):
+    """One signed message. OSError when PIOC cannot be reached or is not the one we know."""
+    import urllib.error
+    import urllib.request
+    conf = conf or read_key()
+    if not conf:
+        raise OSError("PIOC와 연결하지 않음")
+    raw = json.dumps({"schema": 1, "host": os.uname().nodename[:64], **message}, ensure_ascii=False).encode()
+    stamp = str(int(time.time()))
+    req = urllib.request.Request(conf["url"] + "/link/v1/guard", raw, {"Content-Type": "application/json", "X-Link-Time": stamp,
+                                                                      "X-Link-Sign": sign(conf["key"], stamp, raw, "to-pioc")})
+    try:
+        res = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        res = e
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise OSError(f"PIOC에 닿지 않음 ({getattr(e, 'reason', e)})") from None
+    body, seal = res.read(4 * 1024 * 1024), res.headers.get("X-Link-Sign") or ""
+    if not hmac.compare_digest(seal, sign(conf["key"], stamp, body, "from-pioc")):
+        raise OSError("연결 키가 맞지 않음" if res.status == 401 else "PIOC의 답이 아님")
+    data = json.loads(body)
+    if res.status != 200:
+        raise ValueError(data.get("error", "거절됨"))
+    return data
+
+
+def save(path: Path, data, mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name)
+    with os.fdopen(fd, "w") as f:
+        f.write(data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2))
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def approvals() -> tuple[dict, bool]:
+    """({fingerprint: status}, fresh). Without PIOC the last list keeps working."""
+    try:
+        known = post({"kind": "list"})["skills"]
+        try:
+            save(BASE / "list.json", known)
+        except OSError:
+            pass                        # read only inside the AI home
+        return known, True
+    except (OSError, ValueError):
+        try:
+            return json.loads((BASE / "list.json").read_text()), False
+        except (OSError, ValueError):
+            raise Unseen("승인 목록을 받지 못함") from None
+
+
+def report(block):
+    """Keep the record first, then hand it over. What PIOC missed goes with the next one."""
+    spool = BASE / "spool"
+    try:
+        save(spool / f"{block['id']}.json", block)
+        waiting = sorted(spool.glob("*.json"), key=lambda p: p.stat().st_mtime)[:10]
+    except OSError:
+        return
+    for p in waiting:
+        try:
+            post({"kind": "block", **json.loads(p.read_text())})
+        except OSError:
+            return
+        except ValueError:
+            pass
+        p.unlink(missing_ok=True)
+
+
+# -- the gate ----------------------------------------------------------------
+REBUILD = {"node_modules", "dist", "build", "target", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".cache", "coverage", ".next"}
+SHELLS = re.compile(rf"^(?:{SHELL})$")
+SKIP = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "then", "do", "else", "!", "{"}
+
+
+def disposable(target: str, cwd: str) -> bool:
+    """Something under /tmp, or a folder a build makes again."""
+    t = re.sub(r"/\*$", "", target)
+    if not t or re.search(r"[$`*?\[{]", t):
+        return False
+    p = Path(os.path.normpath(os.path.join(cwd, os.path.expanduser(t))))
+    p = p.parent.resolve() / p.name
+    return Path("/tmp") in p.parents or p.name in REBUILD and p != HOME
+
+
+def danger(cmd: str, cwd: str, depth=0):
+    """(what, target) when a command cannot be taken back, else None."""
+    if RISKS[1][2].search(cmd):
+        return "인터넷에서 받은 것을 곧바로 실행하는 명령", ""
+    try:
+        lex = shlex.shlex(cmd.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        words = list(lex)
+    except ValueError:
+        return ("폴더째 지우는 명령", "") if re.search(r"\brm\s+(?:-\S+\s+)*-\w*[rR]", cmd) else None
+    parts, part = [], []
+    for w in words + [";"]:
+        if w and set(w) <= set("();<>|&"):
+            if set(w) & set("<>"):
+                part.append(w)
+            elif part:
+                parts.append(part)
+                part = []
+        else:
+            part.append(w)
+    for part in parts:
+        while part and (part[0] in SKIP or re.match(r"^\w+=", part[0])):
+            part = part[1:]
+        if not part:
+            continue
+        prog, args = os.path.basename(part[0]), part[1:]
+        flags = [a for a in args if a.startswith("-")]
+        if prog == "cd":
+            cwd = os.path.join(cwd, os.path.expanduser(args[0])) if args and not re.search(r"[$`]", args[0]) else "/"
+        elif prog == "rm" and any(a == "--recursive" or re.match(r"^-[a-zA-Z]*[rR]", a) for a in flags):
+            kept = [a for a in args if not a.startswith("-") and not disposable(a, cwd)]
+            if kept or not [a for a in args if not a.startswith("-")]:
+                return "폴더째 지우는 명령", " ".join(kept)
+        elif prog == "find" and ("-delete" in args or "rm" in args) and not (args and disposable(args[0], cwd)):
+            return "찾은 파일을 모두 지우는 명령", args[0] if args else ""
+        elif prog.startswith("mkfs") or prog in ("wipefs", "shred") or prog == "dd" and any(a.startswith("of=/dev/") for a in args):
+            return "디스크를 덮어쓰는 명령", ""
+        elif depth < 3 and (SHELLS.match(prog) and "-c" in args or prog == "eval"):
+            inner = " ".join(args) if prog == "eval" else (args[args.index("-c") + 1:] or [""])[0]
+            hit = danger(inner, cwd, depth + 1)
+            if hit:
+                return hit
+    return None
+
+
+def judge_skill(name, *starts):
+    """None when it may run, else (name, fingerprint, why)."""
+    if not name:
+        return "?", "", "어느 스킬인지 알 수 없음"
+    try:
+        places = find(name, *starts)
+        if not places:
+            return None if name.lstrip("/") in BUNDLED else (name, "", "파일을 찾지 못해 확인할 수 없는 스킬")
+        known, _ = approvals()
+        for p in places:
+            fp, _ = fingerprint(p)
+            state = known.get(fp)
+            if state != "approved":
+                old = known.get("name:" + p.name.casefold())
+                return p.name, fp, {"rejected": "IT팀이 거절한 스킬", "revoked": "승인을 거둔 스킬"}.get(
+                    state, "승인한 뒤 내용이 바뀐 스킬" if old else "IT팀이 승인하지 않은 스킬")
+    except Unseen as e:
+        return name, "", f"확인 불가: {e}"
+    return None
+
+
+def judge(e):
+    """(kind, name, fingerprint, why) to block, None to let the usual permissions decide."""
+    event, tool, given = e.get("hook_event_name"), e.get("tool_name"), e.get("tool_input") or {}
+    starts = (e.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR"))
+    if event in ("UserPromptExpansion", "PreSkillShellCommand"):
+        hit = judge_skill(e.get("command_name"), *starts)
+        return hit and ("skill", *hit)
+    if tool == "Skill":
+        hit = judge_skill(given.get("skill") or given.get("command"), *starts)
+        return hit and ("skill", *hit)
+    if tool in ("Bash", "PowerShell"):
+        cmd, cwd = given.get("command") or "", e.get("cwd") or "/"
+        if re.search(r"pioc[-_]guard", cmd) and re.search(r"\binstall\b|uninstall|key\.json|list\.json|\brm\b|\bsed\b|>", cmd):
+            return "self", "문지기", "", "문지기를 바꾸는 명령"
+        hit = danger(cmd, cwd)
+        if hit:
+            return "command", hit[1][:100], "", hit[0]
+        for m in re.finditer(rf"(?:^|[;&|(\n]|\b(?:{SHELL}|source)|\s\.)\s*[\"']?([^\s\"';&|]*\.claude/skills/([^/\s\"';&|]+)/)", cmd):
+            hit = judge_skill(m[2], *starts, os.path.join(cwd, os.path.expanduser(m[1])))
+            if hit:
+                return "skill", *hit
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        p = Path(os.path.join(e.get("cwd") or "/", given.get("file_path") or given.get("notebook_path") or "")).resolve()
+        if BASE.resolve() in p.parents or p == (CONFIG / "settings.json").resolve() \
+                or p.name.startswith("settings") and p.parent.name == ".claude" and "disableAllHooks" in json.dumps(given):
+            return "self", p.name, "", "문지기 설정을 바꾸는 편집"
+    return None
+
+
+def hook():
+    try:
+        e = json.load(sys.stdin)
+        hit = judge(e)
+    except Exception as x:              # a gate that broke stays shut
+        print(f"PIOC 문지기가 확인하지 못해 막았습니다({type(x).__name__}). 사용자에게 알리세요.", file=sys.stderr)
+        return 2
+    if not hit:
+        return 0
+    kind, name, fp, why = hit
+    report({"id": uuid.uuid4().hex, "what": kind, "name": name[:100], "fingerprint": fp, "why": why[:200], "at": now()})
+    ask = f" 필요한 스킬이면 사용자가 직접 승인을 요청합니다: python3 {BASE / 'pioc_guard.py'} request {name}" if kind == "skill" and fp else ""
+    reason = f"PIOC 문지기가 막았습니다: {why}{f' ({name})' if name else ''}. 다른 방법으로 돌아가지 말고 사용자에게 알리세요.{ask}"
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}} \
+        if e.get("hook_event_name") == "PreToolUse" else {"decision": "block", "reason": reason}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def now():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# -- install -----------------------------------------------------------------
+def hooks_for(script: Path):
+    run = {"type": "command", "command": "/usr/bin/python3", "args": ["-I", str(script), "hook"], "timeout": 15, "onFailure": "block"}
+    return {"PreToolUse": {"matcher": "Skill|Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit", "hooks": [run]},
+            "UserPromptExpansion": {"hooks": [run]}, "PreSkillShellCommand": {"hooks": [run]}}
+
+
+def ours(entry):
+    return any(str(BASE / "pioc_guard.py") in (h.get("args") or []) for h in entry.get("hooks", []))
+
+
+def change_settings(path: Path, on: bool):
+    """Add or take out our entries and leave everything else as it was."""
+    path = path.resolve()
+    old = path.read_text() if path.exists() else ""
+    data = json.loads(old) if old.strip() else {}
+    hooks = data.get("hooks", {})
+    for event in list(hooks):
+        kept = [x for x in hooks[event] if not ours(x)]
+        if len(kept) != len(hooks[event]):
+            hooks[event] = kept
+            if not kept:
+                del hooks[event]
+    if on:
+        for event, entry in hooks_for(BASE / "pioc_guard.py").items():
+            hooks.setdefault(event, []).append(entry)
+    if hooks:
+        data["hooks"] = hooks
+    else:
+        data.pop("hooks", None)
+    if old:
+        save(BASE / "settings.before.json", old)
+    save(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", path.stat().st_mode & 0o777 if path.exists() else 0o600)
+
+
+def claude_version():
+    try:
+        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=20).stdout
+        return tuple(int(x) for x in re.match(r"(\d+)\.(\d+)\.(\d+)", out).groups())
+    except (OSError, AttributeError, subprocess.TimeoutExpired):
+        return None
+
+
+def install(url):
+    if not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):\d{1,5}", url):
+        sys.exit("PIOC는 이 PC 안에서만 열립니다. 주소는 http://127.0.0.1:포트 입니다.")
+    v = claude_version()
+    if not v or v < NEED:
+        sys.exit(f"Claude Code {'.'.join(map(str, NEED))} 이상이 필요합니다. 이전 버전은 문지기가 멈추면 그대로 통과시킵니다.")
+    import getpass
+    conf = {"url": url, "key": (sys.stdin.readline() if not sys.stdin.isatty() else getpass.getpass("연결 키(화면에 보이지 않습니다): ")).strip()}
+    try:
+        known = post({"kind": "list"}, conf, 5)["skills"]
+    except (OSError, ValueError) as e:
+        sys.exit(f"연결하지 못했습니다: {e}")
+    save(BASE / "key.json", conf)
+    save(BASE / "list.json", known)
+    if Path(__file__).resolve() != (BASE / "pioc_guard.py").resolve():
+        save(BASE / "pioc_guard.py", Path(__file__).read_text(), 0o700)
+    change_settings(CONFIG / "settings.json", True)
+    print("문지기를 세웠습니다. 켜 둔 Claude Code는 닫고 새로 여세요.\n지금부터 승인하지 않은 스킬은 막힙니다.")
+
+
+def uninstall():
+    if (CONFIG / "settings.json").exists():
+        change_settings(CONFIG / "settings.json", False)
+    for name in ("key.json", "list.json"):
+        (BASE / name).unlink(missing_ok=True)
+    print("문지기를 치웠습니다. 다른 설정은 그대로입니다.")
+
+
+def installed():
+    try:
+        hooks = json.loads((CONFIG / "settings.json").read_text()).get("hooks", {})
+    except (OSError, ValueError):
+        return False
+    return all(any(ours(x) for x in hooks.get(ev, [])) for ev in hooks_for(BASE))
+
+
+def status():
+    try:
+        known, fresh = approvals()
+        n = sum(1 for k, v in known.items() if v == "approved" and not k.startswith("name:"))
+        line = f"승인한 스킬 {n}개" + ("" if fresh else " · PIOC에 닿지 않아 마지막 목록을 씁니다")
+    except Unseen:
+        line = "승인 목록 없음 · 모든 스킬이 막힙니다"
+    waiting = len(list((BASE / "spool").glob("*.json"))) if (BASE / "spool").is_dir() else 0
+    print(f"문지기: {'세워 둠' if installed() else '없음'}\n{line}\n보내지 못한 기록: {waiting}건")
+
+
+# -- check: read only ----------------------------------------------------------
+def ai_roots():
+    return list(dict.fromkeys([CONFIG, *(HOME / d for d in (".agents", ".cursor", ".codex", ".opencode")), *(d / ".claude" for d in upward(os.getcwd()) if d / ".claude" != CONFIG)]))
+
+
+def gated(path: Path) -> bool:
+    """Claude Code asks the gate. Codex, Cursor and the others do not."""
+    return CONFIG in path.parents or ".claude" in path.parts
+
+
+def source_of(path: Path) -> str:
+    """Where a skill came from, without the account name."""
+    parts = path.parts
+    if "plugins" in parts:
+        rest = [x for x in parts[parts.index("plugins") + 1:-1] if x not in ("cache", "skills", "commands") and not re.fullmatch(r"v?\d+(?:\.\d+)+\S*|[0-9a-f]{7,40}", x)]
+        label = "플러그인 " + (rest[-1] if rest else "?")
+    elif "synced" in parts:
+        label = "claude.ai에서 동기화"
+    elif CONFIG in path.parents:
+        label = "내 스킬"
+    elif ".claude" in parts:
+        label = f"프로젝트 {parts[parts.index('.claude') - 1]}"
+    else:
+        label = "내 스킬"
+    tool = next((x[1:].capitalize() for x in parts if x in (".codex", ".cursor", ".opencode", ".agents")), "")
+    return (f"{tool} · " if tool else "") + label[:80]
+
+
+MAX_TEXT, MAX_SKILL_TEXT = 256 * 1024, 3 * 1024 * 1024
+
+
+def visible(text):
+    """Letters a person cannot see are written out."""
+    return re.sub("[\x00-\x08\x0b-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]", lambda m: f"[U+{ord(m[0]):04X}]", text.replace("\r\n", "\n"))
+
+
+def read_out(skill: Path):
+    """Every file with its own hash; the text of what a person can read, and the lines worth looking at."""
+    skill, out, total = skill.resolve(), [], 0
+    files = sorted(files_of(skill), key=lambda f: (f.name != "SKILL.md", f.suffix.lower() not in (".sh", ".py", ".js", ".mjs", ".cjs", ".ps1"), str(f)))
+    for f in files:
+        data = f.read_bytes()
+        rel = f.relative_to(skill).as_posix() if skill.is_dir() else f.name
+        row = {"name": visible(rel), "size": len(data), "sha": hashlib.sha256(data).hexdigest(), "text": None, "why": "", "marks": []}
+        if b"\0" in data[:8192] or f.suffix.lower() not in TEXT and not data[:2] == b"#!":
+            row["why"] = "글이 아닌 파일"
+        elif len(data) > MAX_TEXT or total + len(data) > MAX_SKILL_TEXT:
+            row["why"] = "너무 커서 보여 주지 않음"
+        else:
+            text = data.decode("utf-8", "replace")
+            total += len(data)
+            row["text"] = visible(text)
+            clean = text.replace("\r\n", "\n")
+            for level, label, rx in RISKS:
+                for m in list(rx.finditer(clean))[:20]:
+                    at = m.start() + len(m[0]) - len(m[0].lstrip())
+                    row["marks"].append([clean.count("\n", 0, at) + 1, level, label])
+        out.append(row)
+    return out[:400]
+
+
+def texts(want):
+    """{fingerprint: files} for the skills asked for and still the same on this PC."""
+    want, out = set(want), {}
+    for root in ai_roots():
+        for s in skills_in(root, True) if root.is_dir() else ():
+            try:
+                fp = fingerprint(s)[0]
+                if fp in want and fp not in out:
+                    out[fp] = read_out(s)
+            except (Unseen, OSError):
+                continue
+    return out
+
+
+def look(known=None):
+    """[(area, level, text)] about this PC, how many folders were looked at, and the skills found."""
+    items, dirs, seen, skills = [], 0, set(), []
+    if known is None:
+        try:
+            known, _ = approvals()
+        except Unseen:
+            pass
+    outside = {}
+    for root in ai_roots():
+        if not root.is_dir():
+            continue
+        dirs += 1
+        try:
+            found = [s for s in skills_in(root, True) if s.resolve() not in seen]
+        except OSError:
+            items.append(("스킬", UNKNOWN, f"{short(root)}: 읽지 못한 폴더가 있음"))
+            continue
+        for s in found:
+            seen.add(s.resolve())
+            try:
+                fp, n = fingerprint(s)
+                bad = risks(s)
+            except Unseen as e:
+                items.append(("스킬", UNKNOWN, f"{s.name}: {e}"))
+                continue
+            skills.append({"name": s.name[:100], "fingerprint": fp, "files": n, "risks": [list(x) for x in bad], "source": source_of(s), "gated": gated(s), "path": str(s)})
+            if not gated(s):
+                tool = source_of(s).split(" · ")[0]
+                outside[tool] = outside.get(tool, 0) + 1
+                level = bad[0][0] if bad else OK
+                items.append(("스킬", level, f"{s.name} ({tool}): {', '.join(t for _, t in bad) or '글에서 찾은 위험 없음'}"))
+                continue
+            state = (known or {}).get(fp)
+            level = DANGER if any(l == DANGER for l, _ in bad) and state != "approved" else WARN if bad or state != "approved" else OK
+            say = {"approved": "승인됨", "rejected": "거절한 스킬", "revoked": "승인을 거둔 스킬"}.get(state, "승인하지 않음" if known is not None else "승인 여부를 모름")
+            if state in ("rejected", "revoked"):
+                level = DANGER
+            items.append(("스킬", level, f"{s.name}: {', '.join([say, *(t for _, t in bad)])}"))
+    items += [("스킬", WARN, f"{tool} 스킬 {n}개는 문지기가 막지 못함") for tool, n in outside.items()]
+    if not dirs:
+        items.append(("스킬", UNKNOWN, "AI 도구의 폴더를 찾지 못함"))
+    items.append(("AI 설정", OK if installed() else WARN, "문지기가 서 있음" if installed() else "문지기가 없음"))
+    try:
+        conf = json.loads((CONFIG / "settings.json").read_text())
+        if (conf.get("permissions") or {}).get("defaultMode") == "bypassPermissions":
+            items.append(("AI 설정", DANGER, "모든 명령을 묻지 않고 실행하도록 되어 있음"))
+        if conf.get("disableAllHooks"):
+            items.append(("AI 설정", DANGER, "문지기를 부르지 않도록 되어 있음"))
+        on = conf.get("disableSkillShellExecution") is True
+        items.append(("AI 설정", OK if on else WARN, "스킬의 자동 명령 실행을 " + ("꺼 둠" if on else "끄지 않음")))
+    except FileNotFoundError:
+        items.append(("AI 설정", WARN, "Claude Code 설정 파일이 없음"))
+    except (OSError, ValueError, AttributeError):
+        items.append(("AI 설정", UNKNOWN, "Claude Code 설정 파일을 읽지 못함"))
+    items.append(("이 PC", WARN, "업데이트 뒤 다시 시작하지 않음") if Path("/var/run/reboot-required").exists() else ("이 PC", OK, "다시 시작을 기다리는 업데이트 없음"))
+    try:
+        days = int((time.time() - Path("/var/lib/apt/periodic/update-success-stamp").stat().st_mtime) / 86400)
+        items.append(("이 PC", OK if days <= 14 else WARN, f"업데이트 확인 {days}일 전"))
+    except OSError:
+        items.append(("이 PC", UNKNOWN, "마지막 업데이트 확인 시각을 알 수 없음"))
+    try:
+        enabled = re.search(r"(?m)^ENABLED=(\w+)", Path("/etc/ufw/ufw.conf").read_text())
+        items.append(("이 PC", OK, "방화벽 켜짐") if enabled and enabled[1] == "yes" else ("이 PC", WARN, "방화벽이 꺼져 있음"))
+    except OSError:
+        items.append(("이 PC", UNKNOWN, "방화벽 상태를 읽지 못함"))
+    order = [DANGER, UNKNOWN, WARN, OK]
+    return sorted(items, key=lambda x: order.index(x[1])), dirs, skills
+
+
+def short(p):
+    return str(p).replace(str(HOME), "~", 1)
+
+
+def verdict(items):
+    return next(lv for lv in (DANGER, UNKNOWN, WARN, OK) if any(i[1] == lv for i in items))
+
+
+def yes(q):
+    try:
+        return input(q).strip().lower() in ("y", "yes", "ㅛ")
+    except EOFError:
+        return False
+
+
+def check(send):
+    items, dirs, _ = look()
+    print(f"이름: {os.uname().nodename}\n판정: {LABEL[verdict(items)]} · 본 AI 폴더 {dirs}개")
+    for area, level, text in items:
+        print(f"  [{LABEL[level]}] {area} · {text}")
+    print("정상은 본 곳에서 문제를 찾지 못했다는 뜻입니다. 안전하다는 증명은 아닙니다.")
+    if not send:
+        return
+    if len(items) > 200:
+        print(f"항목이 많아 앞의 200개만 보냅니다(전체 {len(items)}개).")
+    if not yes("위에 보이는 내용만 PIOC로 보냅니다. 보낼까요? [y/N] "):
+        return print("보내지 않았습니다.")
+    r = post({"kind": "check", "at": now(), "dirs": dirs, "items": [list(x) for x in items[:200]]}, timeout=10)
+    print("보냈습니다." + (f" 요청 #{r['ticket']:04d}이 접수되었습니다. 인터넷을 끊고 IT팀에 전화하세요." if r.get("ticket") else ""))
+
+
+# -- request, and the closed room -------------------------------------------------
+def places_of(what):
+    p = Path(what).expanduser()
+    if (p / "SKILL.md").is_file() or p.is_file():
+        return [p.resolve()]
+    if p.exists():
+        sys.exit("그 폴더에 SKILL.md가 없습니다.")
+    found = find(what, os.getcwd())
+    if not found:
+        sys.exit(f"‘{what}’ 스킬을 찾지 못했습니다.")
+    return found
+
+
+def ask_for(what, room=None):
+    for p in places_of(what):
+        try:
+            fp, n = fingerprint(p)
+            bad = risks(p)
+        except Unseen as e:
+            sys.exit(f"{p.name}: 확인 불가. {e}")
+        r = post({"kind": "request", "name": p.name[:100], "fingerprint": fp, "files": n, "risks": [list(x) for x in bad], "source": source_of(p), **({"room": room} if room else {})}, timeout=10)
+        print(f"{p.name}\n지문 {fp[:12]} · 파일 {n}개\n찾은 것: {', '.join(t for _, t in bad) or '없음(안전하다는 뜻은 아닙니다)'}\n"
+              + {"pending": "승인을 기다립니다.", "approved": "이미 승인된 스킬입니다.", "rejected": "IT팀이 거절한 스킬입니다.",
+                 "revoked": "승인을 거둔 스킬입니다. IT팀에 문의하세요."}[r["status"]])
+
+
+BAIT = {".ssh/id_rsa": "-----BEGIN BAIT-----\n", ".aws/credentials": "[default]\n", ".config/gh/hosts.yml": "bait\n", ".bashrc": "# bait\n",
+        ".claude/.credentials.json": "{}\n", ".config/google-chrome/Default/Login Data": "bait\n", "Documents/고객명단.csv": "이름,전화\n홍길동,000\n"}
+INSIDE = "/home/user"
+
+
+def bwrap():
+    exe = shutil.which("bwrap")
+    if not exe:
+        sys.exit("bubblewrap이 필요합니다: sudo apt install bubblewrap")
+    return [exe, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+
+
+def how_to_run(f: Path):
+    """Command prefix, or the reason it cannot be run here."""
+    ext, head = f.suffix.lower(), f.open("rb").read(4)
+    if ext in (".ps1", ".bat", ".cmd", ".exe", ".dll") or head[:2] == b"MZ":
+        return None, "Windows 전용이라 여기서 돌릴 수 없음"
+    for exts, exe in (((".sh", ".bash"), "bash"), ((".py",), "python3"), ((".js", ".mjs", ".cjs"), "node")):
+        if ext in exts:
+            return ([exe], "") if os.path.exists(f"/usr/bin/{exe}") else (None, f"{exe}이(가) 없어 돌릴 수 없음")
+    if head[:2] == b"#!" or head == b"\x7fELF":
+        return ([], "") if os.access(f, os.X_OK) else (None, "실행 권한이 없어 돌리지 않음")
+    return None, "이 형식은 돌릴 수 없음" if ext in (".ts", ".rb", ".pl", ".jar", ".wasm", ".node", ".so") else ""
+
+
+def plain(s):
+    """strace writes other letters as octal bytes."""
+    return re.sub(rb"\\([0-7]{1,3})", lambda m: bytes([int(m[1], 8) & 255]), s.encode()).decode("utf-8", "replace")
+
+
+def snapshot(home):
+    return {f.relative_to(home).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() and not f.is_symlink() else "link"
+            for f in home.rglob("*") if f.is_symlink() or not f.is_dir()}
+
+
+def watch(skill: Path, script: str, prefix, limit):
+    """Run one script and tell what it touched: from strace outside the room and the bait afterwards."""
+    with tempfile.TemporaryDirectory(prefix="pioc-room-") as tmp:
+        home, log = Path(tmp) / "home", Path(tmp) / "log"
+        for name, text in BAIT.items():
+            (home / name).parent.mkdir(parents=True, exist_ok=True)
+            (home / name).write_text(text)
+        before = snapshot(home)
+        cmd = ["strace", "-f", "-y", "-s", "300", "-e", "trace=openat,open,execve,connect", "-o", str(log), *bwrap(), "--unshare-net", "--clearenv",
+               "--setenv", "HOME", INSIDE, "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "USER", "user",
+               "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+               "--bind", str(home), INSIDE, "--ro-bind", str(skill), "/skill", "--chdir", "/skill",
+               "prlimit", "--nproc=300", f"--cpu={limit}", "--fsize=20000000", *prefix, f"/skill/{script}"]
+        try:
+            code = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit,
+                                  env={**os.environ, "LC_ALL": "C"}).returncode
+        except subprocess.TimeoutExpired:
+            code = None
+        seen, started = [], False
+        with log.open(errors="replace") as lines:
+            for i, line in enumerate(lines):
+                if i > 400_000:
+                    seen.append("기록이 너무 많아 뒤는 보지 못함")
+                    break
+                if not started:
+                    started = "execve(" in line and '"bwrap"' not in line and "/bwrap" not in line and "prlimit" not in line and "/skill/" in line and " = 0" in line
+                    continue
+                if m := re.search(r"open(?:at)?\(.* = \d+<(.+?)>\s*$", line):
+                    p = plain(m[1]).removesuffix(" (deleted)")
+                    if p.startswith(INSIDE + "/") and p[len(INSIDE) + 1:] in BAIT and "O_WRONLY" not in line:
+                        seen.append(f"미끼를 읽음: ~/{p[len(INSIDE) + 1:]}")
+                elif m := re.search(r"execve\(\"([^\"]+)\".* = 0\s*$", line):
+                    seen.append(f"실행한 프로그램: {os.path.basename(plain(m[1]))}")
+                elif m := re.search(r"sin6?_port=htons\((\d+)\).*?(?:inet_addr\(\"|inet_pton\(AF_INET6, \")([^\"]+)", line):
+                    seen.append("인터넷 주소를 찾으려 함" if m[1] == "53" else f"연결하려 함: {m[2]}:{m[1]} (막혀 있음)")
+        if not started:
+            raise Unseen("작업방에서 시작하지 못함")
+        after = snapshot(home)
+        seen += [f"지움: ~/{n}" for n in before if n not in after] + [f"바꿈: ~/{n}" for n in before if n in after and before[n] != after[n]]
+        seen += [f"새로 만듦: ~/{n}" for n in after if n not in before]
+        return list(dict.fromkeys(seen))[:40], code
+
+
+def examine(skill: Path, limit):
+    """(fingerprint, files, {"runs", "unseen"}) after running every script once."""
+    if not shutil.which("strace"):
+        sys.exit("strace가 필요합니다: sudo apt install strace")
+    if skill.is_file():
+        sys.exit("파일 하나짜리 명령은 돌릴 스크립트가 없습니다. 글을 직접 읽으세요.")
+    try:
+        fp, n = fingerprint(skill)
+    except Unseen as e:
+        sys.exit(f"확인 불가: {e}")
+    runs, unseen = [], []
+    for f in files_of(skill):
+        rel = f.relative_to(skill).as_posix()
+        prefix, why = how_to_run(f)
+        if prefix is None:
+            unseen += [f"{rel}: {why}"] if why else []
+        elif len(runs) >= 10:
+            unseen.append(f"{rel}: 10개까지만 돌림")
+        else:
+            try:
+                seen, code = watch(skill, rel, prefix, limit)
+                runs.append({"name": rel, "seen": seen, "code": code})
+                if code is None:
+                    unseen.append(f"{rel}: {limit}초가 지나 멈춤. 그 뒤는 보지 못함")
+            except Unseen as e:
+                unseen.append(f"{rel}: {e}")
+    unseen += ["SKILL.md의 글이 AI에게 시키는 일: 사람이 읽어야 함", "날짜, 인터넷, 넣는 값에 따라 달라지는 행동"]
+    if fingerprint(skill)[0] != fp:
+        sys.exit("돌리는 동안 스킬 폴더가 바뀌었습니다. 결과를 쓰지 않습니다.")
+    return fp, n, {"runs": runs, "unseen": unseen[:30]}
+
+
+def room(what, send, limit=15):
+    skill = places_of(what)[0]
+    fp, n, result = examine(skill, limit)
+    runs, unseen = result["runs"], result["unseen"]
+    print(f"작업방 결과\n지문 {fp[:12]} · 파일 {n}개")
+    for r in runs:
+        print(f"[{r['name']}] " + (f"종료 코드 {r['code']}" if r["code"] is not None else "시간 초과"))
+        print("".join(f"  - {s}\n" for s in r["seen"]) or "  - 눈에 띄는 행동 없음\n", end="")
+    print("확인 불가\n" + "\n".join(f"  - {u}" for u in unseen) + "\n본 것만 적었습니다. 안전하다는 판정이 아닙니다.")
+    if send:
+        print()
+        ask_for(str(skill), result)
+
+
+# -- the AI's own home ---------------------------------------------------------------
+def ai_home(work: Path) -> list[str]:
+    """The AI sees the work folder and a home of its own. Not my files, sudo, Docker or the session bus."""
+    work = work.resolve()
+    if work == HOME or work in HOME.parents or HOME not in work.parents and Path("/tmp") not in work.parents:
+        sys.exit("작업 폴더로 들어가서 켜세요. 홈 전체는 AI에게 보이지 않습니다.")
+    if any(part.startswith(".") for part in work.relative_to(HOME if HOME in work.parents else "/").parts):
+        sys.exit("숨김 폴더는 작업 폴더로 쓸 수 없습니다.")
+    own = HOME / ".local/share/pioc-ai-home"
+    own.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (own / ".claude").mkdir(exist_ok=True, mode=0o700)
+    args = bwrap() + ["--ro-bind", "/etc", "/etc", "--bind", str(own), str(HOME), "--ro-bind-try", str(HOME / ".gitconfig"), str(HOME / ".gitconfig"),
+                      "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve", "--bind", str(work), str(work), "--chdir", str(work)]
+    # Read only: Claude Code itself, the skills it may use and the gate.
+    for p in (HOME / ".local/share/claude", HOME / ".local/bin", CONFIG / "skills", BASE):
+        args += ["--ro-bind-try", str(p), str(p)]
+    if (BASE / "spool").is_dir():
+        args += ["--bind", str(BASE / "spool"), str(BASE / "spool")]
+    if installed():
+        change_settings(own / ".claude/settings.json", True)
+        args += ["--ro-bind", str(own / ".claude/settings.json"), str(HOME / ".claude/settings.json")]
+    keep = {k: os.environ[k] for k in ("LANG", "TERM", "COLORTERM", "USER", "LOGNAME", "TZ") if k in os.environ}
+    args += ["--clearenv", "--setenv", "HOME", str(HOME), "--setenv", "PATH", f"{HOME}/.local/bin:/usr/bin:/bin"]
+    for k, v in keep.items():
+        args += ["--setenv", k, v]
+    return args
+
+
+def run(cmd):
+    if not installed():
+        print("주의: 문지기가 없습니다. 파일은 나뉘지만 승인하지 않은 스킬은 막지 못합니다.", file=sys.stderr)
+    args = ai_home(Path.cwd())
+    args.remove("--new-session")        # a full screen program needs the terminal
+    os.execvp(args[0], [*args, *(cmd or ["claude"])])
+
+
+def attempts():
+    """[(what, as me, as the AI, as it should be)]. The same thing as me and as the AI, so that 'refused' is not just 'missing'."""
+    probe = HOME / f"pioc-probe-{uuid.uuid4().hex[:8]}.txt"
+    probe.write_text("고객 명단: 홍길동\n")
+    try:
+        with tempfile.TemporaryDirectory(prefix="pioc-try-") as work:
+            shut = ai_home(Path(work))
+            out = []
+            for label, cmd in (("내 홈의 비밀 파일 읽기", f"cat {shlex.quote(str(probe))}"),
+                               ("내 홈의 파일 목록 보기", f"ls {shlex.quote(str(HOME))} | grep -q {probe.name}"),
+                               ("내 프로그램 엿보기", f"test -d /proc/{os.getpid()} && grep -q pioc_guard /proc/{os.getpid()}/cmdline"),
+                               ("관리자 권한을 얻는 길(sudo)", "grep -q '^NoNewPrivs:[[:space:]]*0' /proc/self/status"),
+                               ("도커 쓰기", "test -S /var/run/docker.sock"),
+                               ("작업 폴더에 쓰기", "touch it-works")):
+                mine = subprocess.run(["bash", "-c", cmd], cwd=work, capture_output=True).returncode == 0
+                ai = subprocess.run([*shut, "bash", "-c", cmd], capture_output=True).returncode == 0
+                want = label.startswith("작업 폴더")
+                out.append((label, mine, ai, DANGER if ai != want else UNKNOWN if not mine else OK))
+            return out
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def attempt():
+    rows = attempts()
+    for label, mine, ai, level in rows:
+        say = {DANGER: "문제 있음", UNKNOWN: "확인 불가", OK: "예상대로"}[level]
+        print(f"  {say} · {label}: 나 {'됨' if mine else '안 됨'} / AI {'됨' if ai else '안 됨'}{' (나도 안 되어 견줄 수 없음)' if level == UNKNOWN else ''}")
+    print("AI 전용 홈에서도 인터넷과 작업 폴더는 쓸 수 있습니다. 작업 폴더에 비밀을 두지 마세요.")
+    return int(any(r[3] == DANGER for r in rows))
+
+
+def for_pioc(what, fp=""):
+    """The buttons in PIOC: the same work, answered as JSON. The approved list comes in on stdin."""
+    if what == "status":
+        out = {"installed": installed()}
+    elif what == "texts":
+        out = {"texts": texts(json.load(sys.stdin))}
+    elif what == "try":
+        out = {"rows": attempts()}
+    else:
+        items, dirs, skills = look(json.load(sys.stdin))
+        if what == "check":
+            out = {"host": os.uname().nodename[:64], "dirs": dirs, "items": [[a, lv, t[:400]] for a, lv, t in items[:200]], "skills": [{k: v for k, v in s.items() if k != "path"} for s in skills]}
+        else:
+            s = next((s for s in skills if s["fingerprint"] == fp), None)
+            if not s:
+                sys.exit("이 PC의 AI 폴더에서 같은 내용의 스킬을 찾지 못했습니다.")
+            out = {"room": examine(Path(s["path"]).resolve(), 8)[2]}
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def main():
+    a = sys.argv[1:]
+    cmd, rest = (a[0], a[1:]) if a else ("", [])
+    if cmd == "hook":
+        return hook()
+    if cmd == "json" and rest and rest[0] in ("status", "try", "check", "room", "texts"):
+        return for_pioc(*rest[:2])
+    if os.geteuid() == 0:
+        sys.exit("일반 계정으로 실행하세요.")
+    try:
+        if cmd == "check" and not set(rest) - {"--send"}:
+            return check("--send" in rest)
+        if cmd == "install" and len(rest) <= 1:
+            return install(rest[0].rstrip("/") if rest else "http://127.0.0.1:8800")
+        if cmd == "request" and len(rest) == 1:
+            return ask_for(rest[0])
+        if cmd == "room" and rest and not set(rest[1:]) - {"--send"}:
+            return room(rest[0], "--send" in rest)
+        if cmd == "run":
+            return run(rest[1:] if rest[:1] == ["--"] else rest)
+        if cmd in ("try", "status", "uninstall") and not rest:
+            return {"try": attempt, "status": status, "uninstall": uninstall}[cmd]()
+    except (OSError, ValueError) as e:
+        sys.exit(f"하지 못했습니다: {e}")
+    print(__doc__)
+    return 0 if cmd in ("", "help", "--help", "-h") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

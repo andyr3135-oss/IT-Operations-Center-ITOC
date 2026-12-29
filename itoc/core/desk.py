@@ -18,7 +18,7 @@ from pathlib import Path
 from . import assign, career, triage
 from .base import OPEN, Denied, Invalid, add_work_hours, is_working, iso, next_working, parse, work_time
 from .incidents import Incidents
-from .link import LOGIN as LINK_LOGIN, is_auto
+from .link import is_auto
 from .store import Store
 from .triage import CATEGORIES, CODES, RANK_HINT, RANKS, SLA_HOURS
 from .duty import Duty
@@ -153,8 +153,8 @@ class Desk(Incidents, Upkeep, Duty, Growth):
 
     def users(self, role=None):
         if role:
-            return self.store.q("select * from users where role=? and login!=? order by name", (role, LINK_LOGIN))
-        return self.store.q("select * from users where login!=? order by role, name", (LINK_LOGIN,))
+            return self.store.q("select * from users where role=? and login not like '@%' order by name", (role,))
+        return self.store.q("select * from users where login not like '@%' order by role, name")
 
     def public(self, u, full=False):
         if not u:
@@ -849,7 +849,7 @@ class Desk(Incidents, Upkeep, Duty, Growth):
             if not note:
                 raise Invalid("요청자에게 무엇이 필요한지 적어 주세요.")
             self.store.update("tickets", tid, status="on_hold", updated=now, flags=self._without(t, "reminded"),
-                              hold_due=None if is_auto(t) else self.answer_by("hold_days"))
+                              hold_due=None if is_auto(t) or "ai" in (t["flags"] or []) else self.answer_by("hold_days"))
             self.event(tid, user["id"], "hold", note[:500])
             self.alert("question", tid)
         elif action == "resolve":
@@ -908,7 +908,7 @@ class Desk(Incidents, Upkeep, Duty, Growth):
         self.credit(t)
         if counted:
             return   # opened again and completed again: learned from once
-        if not is_auto(t):   # log lines are not how people describe a problem
+        if not is_auto(t) and "ai" not in (t["flags"] or []):   # log lines are not how people describe a problem
             self.learn(t["title"] + " " + t["body"], t["category"], "closed", t["id"])
 
     def audit(self, user, tid, action, detail=""):

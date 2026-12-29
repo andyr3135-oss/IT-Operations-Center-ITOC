@@ -14,6 +14,7 @@ import { TicketPage } from "./ticket";
 import { IncidentPage } from "./incidents";
 import { TeamChat } from "./chat";
 import { Level, useGrowth } from "./growth";
+import { AiBack, AiGuide, AiIcon, AiSafety } from "./ai";
 
 const MODES = {
   employee: { name: "사원", sub: "IT 지원 요청", icon: User, home: "home" },
@@ -22,24 +23,27 @@ const MODES = {
 } as const;
 
 type Nav = { to: string; label: string; icon: typeof Plus; count?: number; countLabel?: string };
-function navFor(role: Person["role"], guideTodo: number): Nav[] {
+function navFor(role: Person["role"], guideTodo: number, aiTodo: number): Nav[] {
   if (role === "employee")
     return [
       { to: "home", label: "내 요청", icon: Inbox },
       { to: "new", label: "요청 접수", icon: Plus },
       { to: "guides", label: "해결 가이드", icon: BookOpen },
+      { to: "ai", label: "AI 사용", icon: AiIcon },
     ];
   if (role === "tech")
     return [
       { to: "board", label: "업무 보드", icon: ClipboardList },
       { to: "stats", label: "내 성장", icon: BarChart3 },
       { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "반려된 제안" },
+      { to: "ai", label: "AI 사용", icon: AiIcon },
     ];
   return [
     { to: "control", label: "운영 현황", icon: LayoutGrid },
     { to: "all", label: "전체 요청", icon: ListChecks },
     { to: "team", label: "담당자 현황", icon: Users },
     { to: "guides", label: "해결 가이드", icon: BookOpen, count: guideTodo, countLabel: "승인 대기" },
+    { to: "safe", label: "AI 보안", icon: AiIcon, count: aiTodo, countLabel: "스킬 승인 대기" },
     { to: "settings", label: "설정", icon: SlidersHorizontal },
   ];
 }
@@ -84,6 +88,7 @@ export default function App() {
   const [tick, setTick] = useState(0);
   const [unread, setUnread] = useState(0);
   const [guideTodo, setGuideTodo] = useState(0);
+  const [aiTodo, setAiTodo] = useState(0);
   const { toast, view: toasts } = useToasts();
   const route = useRoute();
   const [theme, choose] = useTheme();
@@ -122,14 +127,14 @@ export default function App() {
   useEffect(() => {
     setGuideTodo(0);
     if (!staff) return;
-    const check = () => { if (!document.hidden) api.get("/api/chat/unread").then((d) => { setUnread(d.n); setGuideTodo(d.guides); }).catch(() => {}); };
+    const check = () => { if (!document.hidden) api.get("/api/chat/unread").then((d) => { setUnread(d.n); setGuideTodo(d.guides); setAiTodo(d.ai); }).catch(() => {}); };
     check();
     const t = setInterval(check, 15000);
     document.addEventListener("visibilitychange", check);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [staff, session?.me?.id]);
   useEffect(() => {
-    if (staff && tick) api.get("/api/chat/unread").then((d) => setGuideTodo(d.guides)).catch(() => {});
+    if (staff && tick) api.get("/api/chat/unread").then((d) => { setGuideTodo(d.guides); setAiTodo(d.ai); }).catch(() => {});
   }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const level = useGrowth(session?.me, meta, tick, toast);
   const chatSeen = useCallback(() => setUnread(0), []);
@@ -137,6 +142,10 @@ export default function App() {
   const openChat = useCallback(() => setChatOpen(true), []);
   const closeChat = useCallback(() => setChatOpen(false), []);
 
+  if (route[0] === "ai" && !session?.me) {   // the manual is for everyone, signed in or not
+    document.title = "PIOC · AI 사용";
+    return <div className="open-page"><div className="row between"><div className="brand"><Lockup /></div><div className="row"><AiBack /><ThemePicker theme={theme} choose={choose} /></div></div><Guard><AiGuide /></Guard></div>;
+  }
   if (link === "locked") return <Locked error={new ApiError("", 401, true)} />;
   if (error) return <Locked error={error} />;
   if (!session || !meta) return <div className="select-screen"><Loading /></div>;
@@ -153,11 +162,12 @@ export default function App() {
   if (!me || route[0] === "select") return <Select people={session.people} pick={pick} theme={theme} choose={choose} />;
 
   const mode = MODES[me.role];
-  const nav = navFor(me.role, guideTodo);
+  const nav = navFor(me.role, guideTodo, aiTodo);
   const here = route[0] || mode.home;
   const allowed: Record<string, Person["role"][]> = {
     home: ["employee"], new: ["employee"], board: ["tech"], stats: ["tech"], control: ["admin"], settings: ["admin"], all: ["admin"],
     team: ["admin"], guides: ["employee", "tech", "admin"], ticket: ["employee", "tech", "admin"], incident: ["tech", "admin"],
+    ai: ["employee", "tech", "admin"], safe: ["admin"],
   };
   const page = allowed[here]?.includes(me.role) ? here : mode.home;
 
@@ -167,6 +177,8 @@ export default function App() {
     case "new": body = <NewRequest />; break;
     case "guides": body = <Guides />; break;
     case "board": body = <Board />; break;
+    case "ai": body = <AiGuide />; break;
+    case "safe": body = <AiSafety tab={route[1]} />; break;
     case "stats": body = <MyStats />; break;
     case "team": body = <Team />; break;
     case "control": body = <Control />; break;
@@ -175,7 +187,7 @@ export default function App() {
     case "incident": body = <IncidentPage id={Number(route[1])} />; break;
     case "ticket": body = <TicketPage id={Number(route[1])} />; break;
   }
-  const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : nav.find((n) => n.to === page)?.label || "";
+  const label = page === "ticket" ? "요청 상세" : page === "incident" ? "장애" : page === "ai" ? "AI 사용" : nav.find((n) => n.to === page)?.label || "";
   document.title = `PIOC · ${label}`;
   const ModeIcon = mode.icon;
 
@@ -258,6 +270,7 @@ function Select({ people, pick, theme, choose }: { people: Person[]; pick: (id: 
           <ThemePicker theme={theme} choose={choose} />
         </div>
         <h1>사용자 선택</h1>
+        <a className="open-link" href="#/ai"><AiIcon size={18} aria-hidden="true" />AI 사용 매뉴얼 · 사고 신고</a>
         <div className="roles">
           {groups.map((role) => {
             const M = MODES[role];
@@ -288,6 +301,7 @@ function Locked({ error }: { error: ApiError }) {
         <span className="eyebrow">PIOC</span>
         <h1>{error.locked ? "입장 토큰이 필요합니다" : "서버에 연결할 수 없습니다"}</h1>
         <p className="muted">{error.locked ? "./run.sh 가 출력한 입장 주소로 열어 주세요." : error.message}</p>
+        {error.locked && <a className="open-link" href="#/ai"><AiIcon size={18} aria-hidden="true" />AI 사용 매뉴얼 · 사고 신고</a>}
       </section>
     </div>
   );

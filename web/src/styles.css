@@ -610,3 +610,49 @@ a.tag { text-decoration: none; }
 
 /* monthly report: pick a month */
 select.month { width: auto; min-width: 220px; }
+
+/* ---- AI safety ---- */
+.open-page { width: min(1180px, 100%); margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+.open-link { display: inline-flex; align-items: center; gap: 8px; justify-self: start; min-height: 40px; color: var(--text); font-weight: 700; }
+.ai-call { display: flex; gap: 12px; align-items: center; } .ai-call svg { flex: none; } .ai-call .mono { font-size: 20px; font-weight: 800; }
+.ai-sec { padding: 16px 18px; border-top: 4px solid var(--line2); }
+.ai-sec.ok { border-top-color: var(--ok); } .ai-sec.warn { border-top-color: var(--warn); } .ai-sec.bad { border-top-color: var(--bad); } .ai-sec.info { border-top-color: var(--p3); }
+.ai-sec h2 { margin: 0 0 10px; font-size: 18px; }
+.ai-sec ul, .ai-room ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.ai-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ai-lines li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; } .ai-lines .tag { flex: none; } .ai-lines li > :last-child { min-width: 0; }
+.ai-scroll { max-height: 340px; overflow-y: auto; }
+.ai-banner { padding: 18px 20px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); border-left: 6px solid var(--line2); }
+.ai-banner h2 { margin: 0; font-size: 19px; }
+.ai-banner.ok { border-left-color: var(--ok); } .ai-banner.warn { border-left-color: var(--warn); } .ai-banner.bad { border-left-color: var(--bad); } .ai-banner.info { border-left-color: var(--p3); }
+.ai-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ai-levels button { --c: var(--p3); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line2); border-top: 3px solid var(--c); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.ai-levels .ok { --c: var(--ok); } .ai-levels .warn { --c: var(--warn); } .ai-levels .bad { --c: var(--bad); }
+.ai-levels b { font-family: var(--mono); font-size: 18px; } .ai-levels button[aria-pressed="true"] { background: var(--text); color: var(--surface); } .ai-levels button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 480px) { .ai-levels button { padding: 6px 8px; font-size: 12.5px; } }
+.ai-gate { padding: 14px 18px; display: grid; gap: 12px; }
+.ai-no { font-size: 30px; }
+.ai-check { display: flex; gap: 10px; align-items: flex-start; min-height: 32px; } .ai-check input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; }
+.ai-skill { padding: 18px; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.ai-name { font-size: 18px; }
+.ai-room { display: grid; gap: 8px; padding: 12px 14px; background: var(--card); border-radius: var(--r-sm); font-size: 14.5px; }
+.ai-room > b { display: flex; gap: 6px; align-items: center; } .ai-room .hot { color: var(--bad); font-weight: 700; }
+.ai-room summary, .ai-pc summary { cursor: pointer; }
+.ai-pc { padding: 10px 0; border-bottom: 1px solid var(--line); } .ai-pc:last-child { border-bottom: 0; }
+.ai-pc summary::after { content: "펼치기"; margin-left: auto; color: var(--muted); font-size: 13px; } .ai-pc[open] summary::after { content: "접기"; }
+.ai-pc summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 32px; } .ai-pc summary b { overflow-wrap: anywhere; } .ai-pc[open] summary { margin-bottom: 10px; }
+a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var(--hover); }
+.subtabs .count { margin-left: 6px; font-family: var(--mono); font-size: 12px; font-weight: 800; padding: 1px 7px; border-radius: 10px; background: var(--signal); color: #16181d; }
+.ai-content { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); padding: 14px; border: 1px solid var(--line2); border-radius: var(--r-sm); }
+.ai-content [aria-pressed="true"] { background: var(--text); color: var(--surface); }
+.ai-file { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.ai-code { max-height: 420px; overflow: auto; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); font-family: var(--mono); font-size: 13px; line-height: 1.55; }
+.ai-code > div { display: flex; gap: 8px; padding-right: 10px; } .ai-code i { flex: 0 0 44px; text-align: right; color: var(--muted); font-style: normal; user-select: none; } .ai-code em { flex: none; font-style: normal; font-weight: 800; }
+.ai-code span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; } .ai-code .hit { background: var(--warn-soft); font-weight: 700; }
+.ai-code .add { background: var(--ok-soft); } .ai-code .del { background: var(--bad-soft); }
+.ai-wait { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); } .ai-wait:last-child { border-bottom: 0; }
+.ai-wait > .row { flex-wrap: nowrap; } .ai-wait > .row > * { flex: none; } .ai-wait > .row > .grow { flex: 1 1 0; overflow-wrap: anywhere; } .ai-wait input[type="checkbox"] { width: 20px; height: 20px; }
+.ai-many { position: sticky; bottom: 12px; z-index: 6; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } .ai-many .grow { flex: 1 1 220px; width: auto; min-width: 0; } .ai-many .callout { flex-basis: 100%; }
+.ai-pre { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .ai-pre > div { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: var(--r-sm); font-weight: 700; } .ai-pre b { font-family: var(--mono); font-size: 22px; } .ai-pre .ok { background: var(--ok-soft); color: var(--ok); } .ai-pre .bad { background: var(--bad-soft); color: var(--bad); }
+@media (min-width: 901px) { .ai-many { margin-right: 90px; } }
+@media (max-width: 900px) { .ai-many { bottom: 76px; } }
