@@ -130,6 +130,29 @@ class Receiving(unittest.TestCase):
         self.clock.t += timedelta(days=2)      # PLAC is gone: its last word no longer counts
         self.d.chase()
         self.assertEqual(self.d.ticket(t["id"])["status"], "closed")
+        self.assertIn("복구는 확인하지 못했습니다. PLAC의 마지막 상태: 실패", self.ending(t))
+
+    def ending(self, t):
+        return [e["text"] for e in self.d.events(t["id"]) if e["kind"] == "closed"][-1]
+
+    def test_the_record_says_whether_recovery_was_seen(self):
+        plain = "기한 안에 확인이 없어 자동으로 완료했습니다."
+        unseen = plain + " 복구는 확인하지 못했습니다. PLAC의 마지막 상태: {}"
+        disk = {"target": "disk:/var", "kind": "resource"}
+        for first, last, expected in (
+                (event(), event("recovered"), plain),
+                (event(target="b.service"), event("released", "b.service"), unseen.format("감시 제외")),
+                (event(**disk), None, unseen.format("부족")),
+                (event(target="server", kind="server"), None, unseen.format("접속 안 됨"))):
+            with self.subTest(first["target"], last=last and last["state"]):
+                t = self.ok(first)
+                self.solve(t)
+                if last:
+                    self.ok(last)
+                self.clock.t += timedelta(days=7)
+                self.d.chase()
+                self.assertEqual(self.d.ticket(t["id"])["status"], "closed")
+                self.assertEqual(self.ending(t), expected)
 
     def test_on_hold_is_not_closed_for_no_answer(self):
         t = self.ok(event())

@@ -133,7 +133,12 @@ class Upkeep:
         flags = {*(t["flags"] or []), "auto_closed"} | (set() if answered else {"no_reply"})
         self.store.update("tickets", t["id"], flags=sorted(flags))
         if answered:
-            self.close(self.ticket(t["id"]), None, None, "기한 안에 확인이 없어 자동으로 완료했습니다.")
+            text = "기한 안에 확인이 없어 자동으로 완료했습니다."
+            if is_auto(t):   # nobody but PLAC can tell whether it works again
+                last = self.link and self.link.last(t["id"])
+                if not last or last["state"] != "recovered":
+                    text += " 복구는 확인하지 못했습니다." + (f" PLAC의 마지막 상태: {last['state_label']}" if last else "")
+            self.close(self.ticket(t["id"]), None, None, text)
         else:  # never solved: no credit, nothing learned from it
             self.store.update("tickets", t["id"], status="closed", resolved=now, closed=now, updated=now, hold_due=None)
             self.event(t["id"], None, "closed", "답이 없어 자동으로 완료했습니다. 필요하면 다시 열 수 있습니다.")
