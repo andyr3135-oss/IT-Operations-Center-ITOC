@@ -546,6 +546,11 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def ai_room(request: Request, sid: int):
         return ai.room(me(request), sid)
 
+    @app.post("/api/ai/daily")
+    async def ai_daily(request: Request):
+        u, b = me(request), await request.json()
+        return await run_in_threadpool(ai.set_daily, u, b.get("on"), b.get("hour"))
+
     @app.post("/api/ai/try")
     def ai_try(request: Request):
         return ai.separation(me(request))
@@ -614,13 +619,21 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     if ticker:
         notifier.start()
 
+        stop = app.state.stop = threading.Event()
+
         def loop():
-            stop = threading.Event()
-            app.state.stop = stop
             while not stop.wait(30):
                 try:
                     desk.tick()
                 except Exception:  # keep watching; the next tick retries
                     pass
         threading.Thread(target=loop, daemon=True).start()
+
+        def daily():      # apart from the watch above: a look at the PC takes seconds
+            while not app.state.stop.wait(30):
+                try:
+                    ai.daily()
+                except Exception:
+                    pass
+        threading.Thread(target=daily, daemon=True).start()
     return app

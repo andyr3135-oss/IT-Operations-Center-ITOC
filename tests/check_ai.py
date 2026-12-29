@@ -144,6 +144,16 @@ def look(theme, out):
         expect(tabs.get_by_role("link")).to_have_text(["현황", "막은 기록", "점검 결과", "스킬 목록5", "문지기 설정", "매뉴얼"])
         tabs.get_by_role("link", name="점검 결과").click()
         expect(pg.get_by_role("region", name="내 PC 점검").get_by_role("heading")).to_have_text("점검 결과: 위험")   # kept from before
+        daily = pg.get_by_role("checkbox", name="매일 자동으로 점검")
+        expect(daily).not_to_be_checked()
+        daily.click()
+        expect(pg.get_by_text("마지막 점검")).to_be_visible(timeout=15000)
+        expect(daily).to_be_checked()
+        expect(pg.get_by_text("새로 생기거나 바뀐 스킬 없음")).to_be_visible()      # the three were asked for before
+        for w, h in SIZES:
+            pg.set_viewport_size({"width": w, "height": h})
+            shoot(pg, "daily", w)
+        pg.set_viewport_size({"width": 1280, "height": 800})
         tabs.get_by_role("link", name="스킬 목록").click()
         pg.get_by_label("내 스킬에서 위험이 없는 것 모두 고르기").check()
         expect(pg.get_by_label("helper 고르기", exact=True)).to_be_disabled()

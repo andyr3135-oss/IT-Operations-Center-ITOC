@@ -656,3 +656,4 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .ai-pre { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .ai-pre > div { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: var(--r-sm); font-weight: 700; } .ai-pre b { font-family: var(--mono); font-size: 22px; } .ai-pre .ok { background: var(--ok-soft); color: var(--ok); } .ai-pre .bad { background: var(--bad-soft); color: var(--bad); }
 @media (min-width: 901px) { .ai-many { margin-right: 90px; } }
 @media (max-width: 900px) { .ai-many { bottom: 76px; } }
+.ai-hour { width: auto; }

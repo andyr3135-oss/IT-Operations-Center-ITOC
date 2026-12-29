@@ -26,10 +26,10 @@ import sys
 import threading
 import zlib
 from collections import deque
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from .base import Denied, Invalid, iso
+from .base import KST, Denied, Invalid, iso, parse
 from .link import Partner, moment, text
 from .triage import CATEGORIES, RANKS, tokens
 
@@ -40,6 +40,7 @@ WHAT = {"skill": "스킬", "command": "명령", "self": "문지기"}
 PROGRAM = Path(__file__).resolve().parents[2] / "guard" / "pioc_guard.py"
 OLD = timedelta(days=30)              # a check older than this says nothing about today
 KEEP_BLOCKS, MAX_PENDING, MAX_DIFF = 1000, 300, 600
+RETRY = timedelta(minutes=10)         # after a daily check that failed
 REPORTS, REPORT_TIME = 5, timedelta(minutes=10)
 
 SECTIONS = {"ok": "그냥 해도 되는 것", "ask": "멈추고 물어볼 것", "never": "하면 안 되는 것", "done": "이미 했다면"}
@@ -136,6 +137,7 @@ class Guard(Partner):
         self._reports = deque()
         self.env = {}                     # tests put a home of their own here
         self._busy, self._last = threading.Lock(), None
+        self._day = threading.Lock()
 
     def online(self):
         """It speaks only when there is something to ask, so silence is not a fault."""
@@ -197,7 +199,7 @@ class Guard(Partner):
             s.x("delete from ai_blocks where rowid <= (select max(rowid) from ai_blocks) - ?", (KEEP_BLOCKS,))
         return {"ok": True}
 
-    def _check(self, host, m):
+    def _check(self, host, m, tell=True):
         d, s = self.desk, self.desk.store
         items = []
         for x in rows(m.get("items"), "items", 200):
@@ -210,10 +212,10 @@ class Guard(Partner):
         old = s.one("select * from ai_checks where host=?", (host,))
         t = old and old["ticket_id"] and d.ticket(old["ticket_id"])
         tid = t["id"] if t and t["status"] not in ("resolved", "closed") else None
-        if level == "danger" and not tid:
+        if level == "danger" and not tid and tell:
             bad = [f"- {a}: {txt}" for a, lv, txt in items if lv == "danger"]
             tid = self._ticket(f"{host} · AI 점검에서 위험 발견", "\n".join([f"PC: {host}", "", *bad])[:4000], "A", "PC 점검에서 위험이 나옴")
-        elif tid and level != "danger":
+        elif tid and level != "danger" and old["level"] == "danger":
             d.event(tid, None, "link", "다시 점검했습니다. 위험 항목이 나오지 않았습니다.")
         s.x("insert into ai_checks(host, at, level, dirs, data, ticket_id) values(?,?,?,?,?,?) on conflict(host) do update set "
             "at=excluded.at, level=excluded.level, dirs=excluded.dirs, data=excluded.data, ticket_id=excluded.ticket_id",
@@ -290,6 +292,73 @@ class Guard(Partner):
         level = next(v for v in ("danger", "unknown", "warn", "ok") if any(i[1] == v for i in r["items"]))
         return {k: self._last[k] for k in ("id", "at", "host", "dirs", "items")} | {
             "level": level, "level_label": LEVELS[level], "skills": [{**s, "status": states.get(s["fingerprint"])} for s in r["skills"]]}
+
+    # -- once a day -------------------------------------------------------------------
+    def daily_state(self):
+        return {"on": False, "hour": 9, "last": None, "tried": None, "error": "", "new": [], "changed": [], "danger": 0, "seen": [],
+                **(self.desk.store.setting("ai_daily") or {})}
+
+    def _due(self, now, hour):
+        """The latest moment a check was planned for, so one missed while PIOC was off is made up for."""
+        k = now.astimezone(KST)
+        at = datetime(k.year, k.month, k.day, hour, tzinfo=KST)
+        return at if at <= k else at - timedelta(days=1)
+
+    def daily_view(self):
+        d = self.daily_state()
+        coming = self._due(self.desk.now(), d["hour"]) + timedelta(days=1)
+        return {k: d[k] for k in ("on", "hour", "last", "tried", "error", "new", "changed", "danger")} | {"next": iso(coming) if d["on"] else None}
+
+    def set_daily(self, user, on, hour):
+        self.desk.require(user, "admin")
+        if type(on) is not bool or type(hour) is not int or not 0 <= hour <= 23:
+            raise Invalid("정기 점검 설정이 올바르지 않습니다.")
+        with self.desk.lock:
+            self.desk.store.put_setting("ai_daily", {**self.daily_state(), "on": on, "hour": hour, "tried": None})
+            self.desk.audit(user, None, "ai_daily", f"매일 {hour}시" if on else "끔")
+        self.daily()
+        return self.page(user)
+
+    def daily(self):
+        """Called every half minute. Looks when the time has come and speaks only of what is new."""
+        d, now = self.daily_state(), self.desk.now()
+        if not d["on"] or d["last"] and parse(d["last"]) >= self._due(now, d["hour"]) or d["error"] and d["tried"] and now - parse(d["tried"]) < RETRY:
+            return
+        if not self._day.acquire(blocking=False):
+            return
+        try:
+            try:
+                r = {**self._json("check"), "at": iso(now)}
+                with self.desk.lock:
+                    done = {"last": iso(now), "error": "", **self._news(r)}
+            except Exception as e:      # said on the page: a check that failed is not a good result
+                done = {"error": str(e) if isinstance(e, Invalid) else "점검 프로그램의 답을 처리하지 못했습니다."}
+            with self.desk.lock:        # it may have been switched off meanwhile
+                self.desk.store.put_setting("ai_daily", {**self.daily_state(), "tried": iso(now), **done})
+        finally:
+            self._day.release()
+
+    def _news(self, r):
+        s, host = self.desk.store, r["host"]
+        here = {x["fingerprint"] for x in r["skills"]}
+        new, changed = [], []
+        for x in r["skills"]:
+            if not x["gated"] or s.one("select 1 from ai_skills where fingerprint=?", (x["fingerprint"],)):
+                continue
+            # an undecided request for contents that are gone would only pile up
+            for old in s.q("select * from ai_skills where status='pending' and host=? and name=?", (host, x["name"])):
+                if old["fingerprint"] not in here and old["data"].get("source", "") == x["source"]:
+                    s.x("delete from ai_skills where id=?", (old["id"],))
+                    self.desk.audit(None, None, "ai_skill_replaced", f"{old['name']} {old['fingerprint'][:12]}")
+            self._request(host, x)
+            row = s.one("select data from ai_skills where fingerprint=?", (x["fingerprint"],))
+            (changed if row["data"]["changed"] else new).append(x["name"])
+        danger = [t for _, lv, t in r["items"] if lv == "danger"]
+        self._check(host, r, tell=not set(danger) <= set(self.daily_state()["seen"]))
+        said = [f"{label} {len(xs)}개({', '.join(xs[:3])}{' 등' if len(xs) > 3 else ''})" for label, xs in (("새 스킬", new), ("바뀐 스킬", changed)) if xs]
+        if said:
+            self.desk.chat_system(f"AI 정기 점검: {', '.join(said)}. 관리자의 승인을 기다립니다.")
+        return {"new": new[:50], "changed": changed[:50], "danger": len(danger), "seen": danger}
 
     def _shown(self, given):
         if not self._last or self._last["id"] != given:
@@ -434,7 +503,7 @@ class Guard(Partner):
         checks = [{**r, "items": r.pop("data"), "level_label": LEVELS[r["level"]], "old": r["at"] < iso(now - OLD)}
                   for r in s.q("select * from ai_checks order by case level when 'danger' then 0 when 'unknown' then 1 when 'warn' then 2 else 3 end, at desc")]
         week = iso(now - timedelta(days=7))
-        return {"linked": self.key is not None, "skills": skills, "checks": checks,
+        return {"linked": self.key is not None, "daily": self.daily_view(), "skills": skills, "checks": checks,
                 "blocks": [{**r, "fingerprint": r["fingerprint"][:12], "what_label": WHAT[r["what"]]} for r in s.q("select * from ai_blocks order by at desc, rowid desc limit 50")],
                 "counts": {"pending": self.waiting(), "danger": sum(c["level"] == "danger" for c in checks), "unknown": sum(c["old"] or any(i[1] == "unknown" for i in c["items"]) for c in checks),
                            "blocked": s.one("select count(*) n from ai_blocks where at>=?", (week,))["n"]}}

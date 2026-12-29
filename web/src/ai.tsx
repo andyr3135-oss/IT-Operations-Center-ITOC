@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
-import { Ban, Check, ChevronLeft, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, ScanSearch, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, CalendarClock, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, ScanSearch, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { api, Json } from "./api";
 import { go } from "./route";
 import { ago, clock, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
@@ -262,7 +262,8 @@ type Skill = { id: number; name: string; host: string; files: number; fingerprin
   reason: string; by: string | null; risks: [string, string][]; room: Room; changed: boolean; source?: string };
 type PC = { host: string; at: string; level: string; level_label: string; dirs: number; items: [string, string, string][]; ticket_id: number | null; old: boolean };
 type Block = { id: string; host: string; what_label: string; name: string; fingerprint: string; why: string; at: string };
-type Page = { linked: boolean; skills: Skill[]; checks: PC[]; blocks: Block[]; counts: Record<"pending" | "danger" | "unknown" | "blocked", number> };
+type Day = { on: boolean; hour: number; last: string | null; tried: string | null; error: string; new: string[]; changed: string[]; danger: number; next: string | null };
+type Page = { linked: boolean; daily: Day; skills: Skill[]; checks: PC[]; blocks: Block[]; counts: Record<"pending" | "danger" | "unknown" | "blocked", number> };
 
 const TABS: [string, string][] = [["now", "현황"], ["blocks", "막은 기록"], ["checks", "점검 결과"], ["skills", "스킬 목록"], ["gate", "문지기 설정"], ["manual", "매뉴얼"]];
 
@@ -285,15 +286,17 @@ export function AiSafety({ tab }: { tab?: string }) {
 function Now({ p }: { p: Page }) {
   const wait = p.skills.filter((s) => s.status === "pending");
   const bad = p.checks.filter((c) => c.level === "danger");
+  const missed = p.daily.on && !!p.daily.error;
   const cells: [string, number, string, string][] = [["승인 대기", p.counts.pending, "warn", "skills"], ["위험한 PC", p.counts.danger, "bad", "checks"],
     ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["7일 동안 막음", p.counts.blocked, "ok", "blocks"]];
   return (
     <>
       <div className="stats">{cells.map(([k, n, tone, to]) => <a className={`stat stat-${tone}${n ? "" : " zero"}`} key={k} href={`#/safe/${to}`}><small>{k}</small><b>{n}</b></a>)}</div>
       <div className="split">
-        <Panel title="지금 할 일" className={wait.length || bad.length ? "glow" : ""}>
-          {!wait.length && !bad.length ? <Empty>지금 할 일이 없습니다.</Empty> : (
+        <Panel title="지금 할 일" className={wait.length || bad.length || missed ? "glow" : ""}>
+          {!wait.length && !bad.length && !missed ? <Empty>지금 할 일이 없습니다.</Empty> : (
             <ul className="members" aria-label="지금 할 일">
+              {missed && <li className="member"><a className="grow" href="#/safe/checks">정기 점검을 하지 못함</a><span className="tag info">확인 불가</span></li>}
               {bad.map((c) => <li className="member" key={c.host}><a className="grow" href={c.ticket_id ? `#/ticket/${c.ticket_id}` : "#/safe/checks"}>{c.host}에서 위험 발견</a><span className="tag bad">위험</span></li>)}
               {wait.slice(0, 5).map((s) => <li className="member" key={s.id}><a className="grow" href="#/safe/skills">{s.name}</a><span className="tag warn">{s.changed ? "내용이 바뀜" : "승인 대기"}</span></li>)}
               {wait.length > 5 && <li className="member"><a href="#/safe/skills">승인 대기 {wait.length - 5}개 더 보기</a></li>}
@@ -322,11 +325,38 @@ function BlockList({ rows }: { rows: Block[] }) {
 
 const Blocks = ({ p }: { p: Page }) => <Panel title="막은 기록" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length >= 50 && <span className="small muted">최근 50건</span>}><BlockList rows={p.blocks} /></Panel>;
 
+/** The same check, once a day and unasked. It speaks only of what is new. */
+function Daily({ d }: { d: Day }) {
+  const app = useApp();
+  const job = useJob();
+  const set = (on: boolean, hour: number) => job.run("set", () => api.post("/api/ai/daily", { on, hour }), () => app.bump());
+  const found = [...d.new.map((n) => ["새 스킬", n]), ...d.changed.map((n) => ["바뀐 스킬", n])];
+  return (
+    <Panel title="정기 점검" icon={<CalendarClock size={18} aria-hidden="true" />} actions={
+      <label className="switch"><input type="checkbox" checked={d.on} disabled={!!job.busy} aria-label="매일 자동으로 점검" onChange={(e) => set(e.target.checked, d.hour)} />{job.busy ? "점검하는 중…" : d.on ? "켜짐" : "꺼짐"}</label>}>
+      <div className="stack">
+        <div className="row">
+          <span>매일</span><select className="ai-hour" value={d.hour} disabled={!!job.busy} aria-label="점검 시각" onChange={(e) => set(d.on, Number(e.target.value))}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}</select>
+          {d.next && <span className="small muted">다음 점검 {clock(d.next)}</span>}
+        </div>
+        {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
+        {d.on && d.error && <div className="callout warn"><b>점검하지 못했습니다.</b> {d.error} 10분마다 다시 시도합니다.</div>}
+        {d.last && <div className="row"><span>마지막 점검 {clock(d.last)}</span>
+          {d.danger > 0 && <span className="tag bad">위험 {d.danger}</span>}
+          {found.length ? <><span className="tag warn">새 스킬 {d.new.length} · 바뀐 스킬 {d.changed.length}</span><a href="#/safe/skills">스킬 목록</a></> : <span className="tag">새로 생기거나 바뀐 스킬 없음</span>}</div>}
+        {found.length > 0 && <details><summary>찾은 스킬 {found.length}</summary><ul className="ai-lines ai-scroll">{found.map(([k, n], i) => <li key={i}><span className="tag warn">{k}</span><span>{n}</span></li>)}</ul></details>}
+        <span className="small muted">켜 두면 결과를 저장하고, 새 스킬과 바뀐 스킬을 승인 대기에 올립니다. PIOC가 꺼져 있던 시간의 점검은 다시 켰을 때 합니다.</span>
+      </div>
+    </Panel>
+  );
+}
+
 function Checks({ p }: { p: Page }) {
   const app = useApp();
   return (
     <>
       <PcCheck changed={app.bump} />
+      <Daily d={p.daily} />
       <Panel title="받은 점검 결과" icon={<Laptop size={18} aria-hidden="true" />}>
         {!p.checks.length ? <Empty>보낸 점검 결과가 없습니다.</Empty> : p.checks.map((c) => (
           <details className="ai-pc" key={c.host} open={c.level === "danger"}>
