@@ -7,6 +7,10 @@ PIOC · IT Operations Center
 
 **고장 난 화면을 찍어 보내면 맡을 사람까지 바로 정해지는 사내 IT 지원 센터**
 
+<a href="docs/presentation/PIOC.pdf"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/presentation/web/pioc/01.webp" alt="PIOC 소개 PPT 표지, 누르면 PDF 열기" width="480"></a>
+
+**소개 PPT 10장** · **[바로 보기 (PDF)](docs/presentation/PIOC.pdf)** · [PPT 내려받기](docs/presentation/PIOC.pptx?raw=true) (시연 영상 포함, 편집하려면 [Pretendard](https://github.com/orioncactus/pretendard) 글꼴 필요) · [PPT 6개 모아 보기](https://github.com/andyr3135-oss/Portfolio-Data#ppt-모아-보기)
+
 사원이 PC·계정·네트워크·개발 환경 문제를 사진과 함께 접수하면 분야와 우선순위를 자동으로 정하고 담당자를 배정합니다. 관리자는 왜 그렇게 정했는지 점수와 근거를 보고 승인하거나 바꿉니다. 외부 AI 서비스 없이 서버 안의 분류기와 규칙으로만 판단합니다.
 
 ![stage](https://img.shields.io/badge/stage-13차%20개발판-f59e0b)
@@ -18,8 +22,6 @@ PIOC · IT Operations Center
 ![theme](https://img.shields.io/badge/Light%20%2F%20Dark-4%20해상도%20검증-475569)
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
-
-**발표 자료** · [PIOC PPT](docs/presentation/PIOC.pptx) · [PDF](docs/presentation/PIOC.pdf) (10장, 시연 영상은 PPT에 포함, 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard))
 
 **네 제품이 이어지는 흐름** · PLAC 감지 → PIOC 접수 → PTAC 처리 → PDAS 보고서
 
