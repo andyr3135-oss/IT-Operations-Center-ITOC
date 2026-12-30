@@ -519,6 +519,10 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def ai_page(request: Request):
         return ai.page(me(request))
 
+    @app.get("/api/ai/log")
+    def ai_log(request: Request, kind: str = "", q: str = "", limit: int = 50):
+        return ai.log(me(request), kind, q, limit)
+
     # Reading this PC needs the entry token, not a chosen person. These wait for a program, so no async.
     @app.post("/api/ai/look")
     def ai_look():

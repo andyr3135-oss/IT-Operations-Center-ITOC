@@ -370,6 +370,9 @@ class InPIOC(unittest.TestCase):
             (d / "SKILL.md").write_text(text)
             pass_time(days=1)
             self.assertEqual((state()["changed"], state()["new"]), (["one"], []))
+        r = self.ai.log(self.gm, "ask")["items"]           # the request that went away is still told
+        self.assertEqual([(x["who"], x["what"]) for x in r if x["did"] == "요청 바뀜"], [("정기 점검", "one")])
+        self.assertRegex(next(x["why"] for x in r if x["did"] == "요청 바뀜"), r"^\d{4}-\d\d-\d\d \d\d:\d\d에 요청한")
         self.assertEqual([x["status"] for x in self.ai.page(self.gm)["skills"] if x["name"] == "one"], ["pending", "approved"])
         self.assertEqual(said(), 3)
         last = state()["last"]
@@ -472,6 +475,39 @@ class Switch(unittest.TestCase):
         self.assertTrue(self.hook())
         self.assertTrue(self.ai.resume(self.gm, "훈련을 마침")["installed"])
         self.assertFalse(self.hook())
+
+    def test_one_page_of_records(self):
+        """Who, when, what and why for requests, decisions, blocks and stops."""
+        ai, gm = self.ai, self.gm
+        with self.assertRaises(Denied):
+            ai.log(self.tech)
+        self.assertEqual((ai.log(gm)["items"], ai.log(gm)["total"]), ([], 0))
+        ask = {"schema": 1, "host": "dev-pc", "kind": "request", "name": "my skill", "files": 1}
+        ai.handle({**ask, "fingerprint": "a" * 64, "risks": [["warn", "바깥으로 연결함"]]})
+        sid = ai.page(gm)["skills"][0]["id"]
+        ai.decide(gm, sid, "approved", "글을 모두 읽음")
+        ai.decide(gm, sid, "revoked", "더 쓰지 않음")
+        ai.handle({"schema": 1, "host": "dev-pc", "kind": "block", "id": "1" * 32, "what": "command", "name": "docs", "fingerprint": "", "why": "폴더째 지우는 명령", "at": self.d.now().isoformat()})
+        ai.halt(self.tech, "수상한 동작을 봄", self.port)
+        ai.resume(gm, "원인을 찾아 지움")
+        r = ai.log(gm)
+        self.assertTrue(all(x["who"] and x["at"] and x["did"] and x["what"] and x["why"] for x in r["items"]), r["items"])
+        self.assertEqual([x["at"] for x in r["items"]], sorted((x["at"] for x in r["items"]), reverse=True))
+        self.assertEqual({k: n for k, _, n in r["kinds"]}, {"ask": 1, "decide": 2, "block": 1, "stop": 4})
+        got = {(x["kind"], x["who"], x["did"], x["what"], x["why"]) for x in r["items"]}
+        self.assertLessEqual({("ask", "dev-pc", "승인 요청", "my skill", "처음 보는 스킬 · 볼 곳 1개"), ("decide", gm["name"], "승인", "my skill", "글을 모두 읽음"),
+                              ("decide", gm["name"], "승인 거둠", "my skill", "더 쓰지 않음"), ("block", "dev-pc", "명령 막음", "docs", "폴더째 지우는 명령"),
+                              ("stop", self.tech["name"], "모두 중단", "AI 실행 전체", "수상한 동작을 봄"), ("stop", gm["name"], "다시 허용", "AI 실행 전체", "원인을 찾아 지움")}, got)
+        self.assertEqual({(x["who"], x["did"], x["why"]) for x in r["items"] if x["what"] == "이 PC의 문지기"},      # nobody pressed for these two
+                         {("PIOC", "문지기 켬", "중단 단추가 함께 켬"), (gm["name"], "문지기 끔", "중단할 때 함께 켠 것을 다시 끔")})
+        self.assertEqual({x["kind"] for x in ai.log(gm, "stop")["items"]}, {"stop"})
+        self.assertEqual([x["why"] for x in ai.log(gm, q=self.tech["name"])["items"]], ["수상한 동작을 봄"])
+        self.assertEqual((ai.log(gm, q="risks")["total"], ai.log(gm, q="%")["total"], ai.log(gm, q="MY SKILL")["total"]), (0, 0, 3))
+        cut = ai.log(gm, limit=2)
+        self.assertEqual((len(cut["items"]), cut["total"]), (2, 8))
+        for bad in ({"kind": "x"}, {"limit": 0}, {"q": "a" * 101}):
+            with self.assertRaises(Invalid):
+                ai.log(gm, **bad)
 
     def test_says_so_when_nothing_is_stopped(self):
         self.version("2.1.100")

@@ -39,6 +39,18 @@ LOGIN = "@guard"                      # the requester of these tickets; nobody c
 LEVELS = {"ok": "정상", "warn": "주의", "unknown": "확인 불가", "danger": "위험"}
 STATES = {"pending": "승인 대기", "approved": "승인", "rejected": "거절", "revoked": "승인 거둠"}
 WHAT = {"skill": "스킬", "command": "명령", "self": "문지기", "halt": "중단"}
+LOG = {"ask": "요청", "decide": "승인", "block": "차단", "stop": "중단"}
+ACTS = {"ai_skill_approved": ("decide", "승인"), "ai_skill_rejected": ("decide", "거절"), "ai_skill_revoked": ("decide", "승인 거둠"),
+        "ai_skill_replaced": ("ask", "요청 바뀜"), "ai_halt_on": ("stop", "모두 중단"), "ai_halt_off": ("stop", "다시 허용"),
+        "ai_gate_on": ("stop", "문지기 켬"), "ai_gate_off": ("stop", "문지기 끔")}
+LOG_SQL = """with log as (
+  select 'ask' kind, 'asked' act, created at, null user_id, host, name, substr(fingerprint, 1, 12) fp, data why, 0 step, id seq,
+         host || ' ' || name || ' ' || fingerprint find from ai_skills
+  union all select 'block', what, at, null, host, name, substr(fingerprint, 1, 12), why, 2, rowid, host || ' ' || name || ' ' || fingerprint || ' ' || why from ai_blocks
+  union all select case when action = 'ai_skill_replaced' then 'ask' when action like 'ai_skill_%' then 'decide' else 'stop' end,
+         action, at, user_id, '', '', '', detail, 1, id, detail from audit where action in ({})),
+found as (select log.*, u.name person from log left join users u on u.id = log.user_id
+  where ? = '' or instr(lower(find || ' ' || coalesce(u.name, '')), lower(?)))""".format(", ".join(f"'{a}'" for a in ACTS))
 PROGRAM = Path(__file__).resolve().parents[2] / "guard" / "pioc_guard.py"
 OLD = timedelta(days=30)              # a check older than this says nothing about today
 KEEP_BLOCKS, MAX_PENDING, MAX_DIFF = 1000, 300, 600
@@ -355,7 +367,7 @@ class Guard(Partner):
             for old in s.q("select * from ai_skills where status='pending' and host=? and name=?", (host, x["name"])):
                 if old["fingerprint"] not in here and old["data"].get("source", "") == x["source"]:
                     s.x("delete from ai_skills where id=?", (old["id"],))
-                    self.desk.audit(None, None, "ai_skill_replaced", f"{old['name']} {old['fingerprint'][:12]}")
+                    self.desk.audit(None, None, "ai_skill_replaced", f"{old['name']} {old['fingerprint'][:12]} {parse(old['created']).astimezone(KST):%Y-%m-%d %H:%M}에 요청한 내용이 없어져 새 요청으로 바꿈")
             self._request(host, x)
             row = s.one("select data from ai_skills where fingerprint=?", (x["fingerprint"],))
             (changed if row["data"]["changed"] else new).append(x["name"])
@@ -429,19 +441,19 @@ class Guard(Partner):
         self.desk.require(user, "admin")
         return self._json("try")
 
-    def gate(self, user, on=None, port=8800):
+    def gate(self, user, on=None, port=8800, why="문지기 설정에서 직접 바꿈"):
         """Is the gate standing on this PC; put it up or take it down."""
         self.desk.require(user, "admin")
         if on is True:
             key = self.new_key(user)["key"]
             self._run(["install", f"http://127.0.0.1:{int(port)}"], key + "\n")
-            self.desk.audit(user, None, "ai_gate_on")
+            self.desk.audit(user, None, "ai_gate_on", why)
         elif on is False:
             if self.halt_state()["on"]:
                 raise Invalid("AI 실행을 중단한 동안에는 문지기를 끌 수 없습니다. 먼저 중단을 풀어 주세요.")
             self._run(["uninstall"])
             self.remove(user)
-            self.desk.audit(user, None, "ai_gate_off")
+            self.desk.audit(user, None, "ai_gate_off", why)
         return self._json("status")
 
     # -- the switch: stop everything the AI would start -----------------------------------
@@ -521,7 +533,7 @@ class Guard(Partner):
         try:
             self._tell_pc(s)
             if raised:
-                self.gate(user, False)
+                self.gate(user, False, why="중단할 때 함께 켠 것을 다시 끔")
         except (Invalid, ValueError, KeyError) as e:
             why = str(e) if isinstance(e, Invalid) else "점검 프로그램의 답을 처리하지 못했습니다."
             raise Invalid(f"중단을 풀었지만 이 PC를 되돌리지 못했습니다. ‘문지기 설정’을 확인해 주세요. {why}") from None
@@ -597,6 +609,39 @@ class Guard(Partner):
                 "blocks": [{**r, "fingerprint": r["fingerprint"][:12], "what_label": WHAT[r["what"]]} for r in s.q("select * from ai_blocks order by at desc, rowid desc limit 50")],
                 "counts": {"pending": self.waiting(), "danger": sum(c["level"] == "danger" for c in checks), "unknown": sum(c["old"] or any(i[1] == "unknown" for i in c["items"]) for c in checks),
                            "blocked": s.one("select count(*) n from ai_blocks where at>=?", (week,))["n"]}}
+
+    def log(self, user, kind="", q="", limit=50):
+        """Requests, decisions, blocks and stops in one line of time: who, when, what and why."""
+        s = self.desk.store
+        self.desk.require(user, "admin")
+        if kind:
+            pick(kind, "kind", LOG)
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise Invalid("limit 값이 올바르지 않습니다.")
+        q = text(q, "검색어", 100, empty=True)
+        counts = {r["kind"]: r["n"] for r in s.q(LOG_SQL + " select kind, count(*) n from found group by kind", (q, q))}
+        rows_ = s.q(LOG_SQL + " select * from found where ? = '' or kind = ? order by at desc, step desc, seq desc limit ?", (q, q, kind, kind, limit))
+        kept = s.one("select count(*) n, min(at) at from ai_blocks")
+        return {"kinds": [[k, label, counts.get(k, 0)] for k, label in LOG.items()], "items": [self._line(r) for r in rows_],
+                "total": counts.get(kind, 0) if kind else sum(counts.values()), "since": kept["at"] if kept["n"] >= KEEP_BLOCKS else None}
+
+    def _line(self, r):
+        out = {"key": f"{r['step']}-{r['seq']}", "kind": r["kind"], "at": r["at"], "who": r["person"] or r["host"], "pc": bool(r["host"]),
+               "what": r["name"], "fingerprint": r["fp"], "why": r["why"]}
+        if r["kind"] == "block":
+            return out | {"did": f"{WHAT[r['act']]} 막음"}
+        if r["act"] == "asked":
+            data = json.loads(r["why"])
+            risks = data.get("risks") or []
+            return out | {"did": "승인 요청", "why": " · ".join(["승인한 뒤 내용이 바뀐 스킬" if data.get("changed") else "처음 보는 스킬", *([f"볼 곳 {len(risks)}개"] if risks else [])])}
+        out["did"] = ACTS[r["act"]][1]
+        if r["act"].startswith("ai_skill_"):
+            m = re.fullmatch(r"(.*?) ([0-9a-f]{12})(?: (.*))?", r["why"], re.S)
+            out |= {"what": m[1], "fingerprint": m[2], "why": m[3] or "요청한 내용이 없어져 새 요청으로 바꿈"} if m else {}
+            out["who"] = out["who"] or "정기 점검"
+        else:
+            out |= {"what": "이 PC의 문지기" if "gate" in r["act"] else "AI 실행 전체", "who": out["who"] or "PIOC", "why": out["why"] or "까닭이 남아 있지 않음"}
+        return out
 
     def _reason(self, reason):
         reason = text(reason, "까닭", 300, empty=True)

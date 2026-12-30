@@ -1,5 +1,5 @@
 import { ReactNode, useContext, useEffect, useState } from "react";
-import { Ban, Check, ChevronLeft, CalendarClock, CirclePlay, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, OctagonX, ScanSearch, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, CalendarClock, CirclePlay, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, OctagonX, ScanSearch, ScrollText, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { api, Json } from "./api";
 import { go } from "./route";
 import { ago, AppCtx, clock, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
@@ -311,10 +311,11 @@ type Block = { id: string; host: string; what_label: string; name: string; finge
 type Day = { on: boolean; hour: number; last: string | null; tried: string | null; error: string; new: string[]; changed: string[]; danger: number; next: string | null };
 type Page = { linked: boolean; daily: Day; skills: Skill[]; checks: PC[]; blocks: Block[]; counts: Record<"pending" | "danger" | "unknown" | "blocked", number> };
 
-const TABS: [string, string][] = [["now", "현황"], ["blocks", "막은 기록"], ["checks", "점검 결과"], ["skills", "스킬 목록"], ["gate", "문지기 설정"], ["manual", "매뉴얼"]];
+const TABS: [string, string][] = [["now", "현황"], ["log", "기록"], ["checks", "점검 결과"], ["skills", "스킬 목록"], ["gate", "문지기 설정"], ["manual", "매뉴얼"]];
 
-export function AiSafety({ tab }: { tab?: string }) {
-  const here = TABS.some(([k]) => k === tab) ? tab! : "now";
+export function AiSafety({ tab, part }: { tab?: string; part?: string }) {
+  const old = tab === "blocks";      // the address of the page before this one
+  const here = old ? "log" : TABS.some(([k]) => k === tab) ? tab! : "now";
   const app = useApp();
   const [p, , err] = useLoad<Page>("ai-page", (sig) => api.get("/api/ai", sig), [app.tick], 30000);
   return (
@@ -323,7 +324,7 @@ export function AiSafety({ tab }: { tab?: string }) {
       <nav className="subtabs" aria-label="AI 보안 메뉴">
         {TABS.map(([k, label]) => <a key={k} href={`#/safe/${k}`} aria-current={k === here ? "page" : undefined} ref={k === here ? (a) => a?.scrollIntoView({ block: "nearest", inline: "center" }) : undefined}>{label}{k === "skills" && p && p.counts.pending > 0 && <span className="count" aria-label={`승인 대기 ${p.counts.pending}`}>{p.counts.pending}</span>}</a>)}
       </nav>
-      {here === "manual" ? <ManualForm /> : here === "gate" ? <><Gate /><Separation /></> : !p ? <Loading err={err} /> : here === "skills" ? <SkillList p={p} /> : here === "blocks" ? <Blocks p={p} /> : here === "checks" ? <Checks p={p} /> : <Now p={p} />}
+      {here === "manual" ? <ManualForm /> : here === "gate" ? <><Gate /><Separation /></> : here === "log" ? <Log kind={old ? "block" : part || ""} /> : !p ? <Loading err={err} /> : here === "skills" ? <SkillList p={p} /> : here === "checks" ? <Checks p={p} /> : <Now p={p} />}
     </>
   );
 }
@@ -334,7 +335,7 @@ function Now({ p }: { p: Page }) {
   const bad = p.checks.filter((c) => c.level === "danger");
   const missed = p.daily.on && !!p.daily.error;
   const cells: [string, number, string, string][] = [["승인 대기", p.counts.pending, "warn", "skills"], ["위험한 PC", p.counts.danger, "bad", "checks"],
-    ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["7일 동안 막음", p.counts.blocked, "ok", "blocks"]];
+    ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["7일 동안 막음", p.counts.blocked, "ok", "log/block"]];
   return (
     <>
       <Halt />
@@ -350,7 +351,7 @@ function Now({ p }: { p: Page }) {
             </ul>
           )}
         </Panel>
-        <Panel title="최근에 막은 것" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length > 0 && <a className="btn small" href="#/safe/blocks">모두 보기</a>}>
+        <Panel title="최근에 막은 것" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length > 0 && <a className="btn small" href="#/safe/log">기록 보기</a>}>
           <BlockList rows={p.blocks.slice(0, 5)} />
         </Panel>
       </div>
@@ -370,7 +371,51 @@ function BlockList({ rows }: { rows: Block[] }) {
   );
 }
 
-const Blocks = ({ p }: { p: Page }) => <Panel title="막은 기록" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length >= 50 && <span className="small muted">최근 50건</span>}><BlockList rows={p.blocks} /></Panel>;
+type Entry = { key: string; kind: string; at: string; who: string; pc: boolean; did: string; what: string; fingerprint: string; why: string };
+type Records = { kinds: [string, string, number][]; items: Entry[]; total: number; since: string | null };
+const KIND: Record<string, string> = { ask: "info", decide: "ok", block: "warn", stop: "bad" };
+const DID: Record<string, string> = { "거절": "bad", "승인 거둠": "bad", "다시 허용": "ok", "문지기 켬": "ok" };
+
+/** Requests, decisions, blocks and stops in one line of time. Every row says when, who, what and why. */
+function Log({ kind }: { kind: string }) {
+  const app = useApp();
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(50);
+  useEffect(() => setLimit(50), [kind, q]);
+  const [r, , err] = useLoad<Records>(`ai-log-${kind}-${q}-${limit}`, (sig) => api.get(`/api/ai/log?${new URLSearchParams({ kind, q, limit: String(limit) })}`, sig), [app.tick, kind, q, limit], 30000);
+  const all = r?.kinds.reduce((n, [, , c]) => n + c, 0) ?? 0;
+  return (
+    <Panel title="기록" icon={<ScrollText size={18} aria-hidden="true" />}>
+      <div className="stack">
+        <nav className="ai-levels ai-kinds" aria-label="기록 종류">
+          {[["", "전체", all] as const, ...(r?.kinds ?? [])].map(([k, label, n]) => <a key={k} className={KIND[k] || ""} href={`#/safe/log${k && `/${k}`}`} aria-current={k === kind ? "true" : undefined}><span>{label}</span><b>{r ? n : "–"}</b></a>)}
+        </nav>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()); }}>
+          <label className="grow search"><Search size={16} aria-hidden="true" />
+            <input value={typed} maxLength={100} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ(""); }} placeholder="사람, PC, 스킬 이름, 까닭" aria-label="기록에서 찾기" /></label>
+          <button className="btn">찾기</button>
+        </form>
+        {err && <div className="callout bad" role="alert">{err}</div>}
+        {!r ? !err && <Loading /> : !r.items.length ? <Empty>{q ? `‘${q}’에 맞는 기록이 없습니다.` : "남은 기록이 없습니다."}</Empty> : (
+          <table className="ai-log" aria-label="AI 보안 기록">
+            <thead><tr><th scope="col">언제</th><th scope="col">누가</th><th scope="col">무엇을</th><th scope="col">왜</th></tr></thead>
+            <tbody>{r.items.map((x) => (
+              <tr key={x.key}>
+                <td className="small">{clock(x.at)}</td>
+                <td><span className="ai-by">{x.pc && <Laptop size={15} aria-label="PC" />}{x.who}</span></td>
+                <td><span className={`tag ${DID[x.did] || KIND[x.kind]}`}>{x.did}</span> <b>{x.what}</b>{x.fingerprint && <span className="mono small muted"> {x.fingerprint}</span>}</td>
+                <td>{x.why}</td>
+              </tr>))}
+            </tbody>
+          </table>
+        )}
+        {r && r.items.length < r.total && limit < 5000 && <div><button className="btn" onClick={() => setLimit(Math.min(5000, limit + 100))}>더 보기 ({r.items.length} / {r.total})</button></div>}
+        <span className="small muted">요청과 차단은 사람이 아니라 PC 이름으로 남습니다. 문지기가 꺼져 있던 동안 실행한 것은 여기에 없습니다.{r?.since && ` 차단은 최근 1,000건만 보관해 ${clock(r.since)}부터 보입니다.`}</span>
+      </div>
+    </Panel>
+  );
+}
 
 /** The same check, once a day and unasked. It speaks only of what is new. */
 function Daily({ d }: { d: Day }) {

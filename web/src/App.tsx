@@ -178,7 +178,7 @@ export default function App() {
     case "guides": body = <Guides />; break;
     case "board": body = <Board />; break;
     case "ai": body = <AiGuide />; break;
-    case "safe": body = <AiSafety tab={route[1]} />; break;
+    case "safe": body = <AiSafety tab={route[1]} part={route[2]} />; break;
     case "stats": body = <MyStats />; break;
     case "team": body = <Team />; break;
     case "control": body = <Control />; break;

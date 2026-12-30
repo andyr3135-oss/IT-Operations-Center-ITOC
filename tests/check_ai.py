@@ -96,7 +96,7 @@ def look(theme, out):
             pg.goto(base + "/enter/check")
             pg.get_by_role("button", name="서민호").click()
             expect(pg.get_by_role("heading", name="운영 현황")).to_be_visible()     # choosing a person moves there first
-            for path, name, title, part in (("safe", "now", "AI 보안", "지금 할 일"), ("safe/blocks", "blocks", "AI 보안", "폴더째 지우는 명령"),
+            for path, name, title, part in (("safe", "now", "AI 보안", "지금 할 일"), ("safe/log", "log", "AI 보안", "폴더째 지우는 명령"),
                                             ("safe/checks", "checks", "AI 보안", "받은 점검 결과"), ("safe/skills", "skills", "AI 보안", "승인 거두기"), ("safe/gate", "gate", "AI 보안", "꺼짐"),
                                             ("safe/manual", "manual", "AI 보안", "사고 때 걸 전화"), ("settings/link", "link", "설정", "PC 문지기")):
                 pg.goto(base + "/#/" + path)
@@ -148,7 +148,7 @@ def look(theme, out):
         pg.get_by_role("button", name="서민호").click()
         pg.locator(".tabs").get_by_role("link", name="AI 보안").click()
         tabs = pg.get_by_label("AI 보안 메뉴")
-        expect(tabs.get_by_role("link")).to_have_text(["현황", "막은 기록", "점검 결과", "스킬 목록5", "문지기 설정", "매뉴얼"])
+        expect(tabs.get_by_role("link")).to_have_text(["현황", "기록", "점검 결과", "스킬 목록5", "문지기 설정", "매뉴얼"])
         tabs.get_by_role("link", name="점검 결과").click()
         expect(pg.get_by_role("region", name="내 PC 점검").get_by_role("heading")).to_have_text("점검 결과: 위험")   # kept from before
         daily = pg.get_by_role("checkbox", name="매일 자동으로 점검")
@@ -239,6 +239,30 @@ def look(theme, out):
         halt.get_by_role("button", name="다시 허용").click()
         expect(halt).to_contain_text("허용 중", timeout=20000)
         assert "pioc_guard" not in (home / ".claude/settings.json").read_text()
+
+        # One page of records: the four kinds, each row with all of its answers.
+        pg.goto(base + "/#/safe/log")
+        log, kinds = pg.get_by_role("table", name="AI 보안 기록"), pg.get_by_label("기록 종류")
+        for did in ("승인 요청", "승인", "스킬 막음", "명령 막음", "모두 중단", "다시 허용", "문지기 켬"):
+            expect(log.locator(".tag", has_text=did).first).to_be_visible()
+        cells = log.locator("tbody td").all_inner_texts()
+        assert cells and all(c.strip() for c in cells), cells
+        for w, h in SIZES:
+            pg.set_viewport_size({"width": w, "height": h})
+            shoot(pg, "log-all", w)
+        pg.set_viewport_size({"width": 1280, "height": 800})
+        kinds.get_by_role("link", name="중단").click()
+        expect(log.locator("tbody tr").filter(has_text="다시 허용").first).to_contain_text("원인을 찾아 지움")
+        expect(log.locator(".tag", has_text="승인 요청")).to_have_count(0)
+        pg.get_by_label("기록에서 찾기").fill("강태호")
+        pg.get_by_role("button", name="찾기").click()
+        expect(log.locator("tbody tr")).to_have_count(1)
+        expect(log).to_contain_text("자료 유출이 의심됨")
+        pg.get_by_label("기록에서 찾기").fill("없는 이름")
+        pg.get_by_role("button", name="찾기").click()
+        expect(pg.get_by_text("‘없는 이름’에 맞는 기록이 없습니다.")).to_be_visible()
+        pg.goto(base + "/#/safe/blocks")           # the address of the page before
+        expect(kinds.get_by_role("link", name="차단")).to_have_attribute("aria-current", "true")
 
         # Admin: refuse one, approve one, take it back, change the manual.
         pg.goto(base + "/enter/check")
