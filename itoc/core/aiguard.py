@@ -8,6 +8,7 @@ the same signing as the other products (link.Partner), on /link/v1/guard, schema
 
   {"schema": 1, "host": "...", "kind": "list"}                       -> {"skills": {fingerprint: status}}
   "kind": "request"  name, fingerprint, files, risks, room (optional)  -> {"status": "..."}
+  "kind": "halt"                                                     -> {"halt": {"n", "on", "at"} or null}
   "kind": "block"    id, what, name, fingerprint, why, at
   "kind": "check"    at, dirs, items [[area, level, text], ...]        -> {"ticket": id or null}
 
@@ -24,6 +25,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import zlib
 from collections import deque
 from datetime import datetime, timedelta
@@ -36,7 +38,7 @@ from .triage import CATEGORIES, RANKS, tokens
 LOGIN = "@guard"                      # the requester of these tickets; nobody can sign in as it
 LEVELS = {"ok": "정상", "warn": "주의", "unknown": "확인 불가", "danger": "위험"}
 STATES = {"pending": "승인 대기", "approved": "승인", "rejected": "거절", "revoked": "승인 거둠"}
-WHAT = {"skill": "스킬", "command": "명령", "self": "문지기"}
+WHAT = {"skill": "스킬", "command": "명령", "self": "문지기", "halt": "중단"}
 PROGRAM = Path(__file__).resolve().parents[2] / "guard" / "pioc_guard.py"
 OLD = timedelta(days=30)              # a check older than this says nothing about today
 KEEP_BLOCKS, MAX_PENDING, MAX_DIFF = 1000, 300, 600
@@ -138,6 +140,7 @@ class Guard(Partner):
         self.env = {}                     # tests put a home of their own here
         self._busy, self._last = threading.Lock(), None
         self._day = threading.Lock()
+        self._pc = threading.Lock()        # stopping and going on again, one after the other
 
     def online(self):
         """It speaks only when there is something to ask, so silence is not a fault."""
@@ -150,7 +153,10 @@ class Guard(Partner):
     def handle(self, m):
         if not isinstance(m, dict) or type(m.get("schema")) is not int or m["schema"] != 1:
             raise Invalid("지원하지 않는 형식입니다.")
-        host, kind = text(m.get("host"), "host", 64), pick(m.get("kind"), "kind", ("list", "request", "block", "check"))
+        host, kind = text(m.get("host"), "host", 64), pick(m.get("kind"), "kind", ("list", "halt", "request", "block", "check"))
+        if kind == "halt":              # before every action of the AI: no writing here
+            s = self.desk.store.setting("ai_halt")
+            return {"halt": s and {k: s[k] for k in ("n", "on", "at")}}
         with self.desk.lock:
             reply = getattr(self, f"_{kind}")(host, m)
             self.desk.store.put_setting(self.seen_key, {"at": iso(self.desk.now()), "host": host})
@@ -239,8 +245,8 @@ class Guard(Partner):
         return tid
 
     # -- the buttons: this PC only ------------------------------------------------------
-    def _run(self, args, given="", seconds=60):
-        alone = args != ["json", "status"]           # reading the state never makes a button wait
+    def _run(self, args, given="", seconds=60, urgent=False):
+        alone = not urgent and args not in (["json", "status"], ["json", "halt"])     # reading the state never waits, and stopping never may
         if alone and not self._busy.acquire(timeout=5):
             raise Invalid("다른 작업이 돌고 있습니다. 잠시 뒤에 다시 눌러 주세요.")
         try:
@@ -431,16 +437,100 @@ class Guard(Partner):
             self._run(["install", f"http://127.0.0.1:{int(port)}"], key + "\n")
             self.desk.audit(user, None, "ai_gate_on")
         elif on is False:
+            if self.halt_state()["on"]:
+                raise Invalid("AI 실행을 중단한 동안에는 문지기를 끌 수 없습니다. 먼저 중단을 풀어 주세요.")
             self._run(["uninstall"])
             self.remove(user)
             self.desk.audit(user, None, "ai_gate_off")
         return self._json("status")
 
+    # -- the switch: stop everything the AI would start -----------------------------------
+    def halt_state(self):
+        return {"n": 0, "on": False, "at": None, "by": None, "reason": "", "raised": False, **(self.desk.store.setting("ai_halt") or {})}
+
+    def halt_view(self, user):
+        """What was decided and what the PC really does. The two may differ, and then it is said."""
+        self.desk.require(user, "tech", "admin")
+        s = self.halt_state()
+        try:
+            up = self._json("status")["installed"]
+        except (Invalid, ValueError, KeyError):
+            up = None
+        by = self.desk.people().get(s["by"])
+        return {"on": s["on"], "at": s["at"], "by": by and by["name"], "reason": s["reason"], "installed": up}
+
+    def _switch(self, user, on, reason, raised=False):
+        s = self.halt_state()
+        new = {"n": max(s["n"] + 1, int(time.time() * 1000)), "on": on, "at": iso(self.desk.now()), "by": user["id"], "reason": reason, "raised": raised}
+        self.desk.store.put_setting("ai_halt", new)
+        self.desk.audit(user, None, "ai_halt_on" if on else "ai_halt_off", reason)
+        self.desk.chat_system(f"{user['name']}님이 AI 실행을 {'모두 중단했습니다' if on else '다시 허용했습니다'}. 까닭: {reason}")
+        return new
+
+    def _tell_pc(self, s):
+        return self._json("halt", given={k: s[k] for k in ("n", "on", "at")}, seconds=20)
+
+    def halt(self, user, reason, port=8800):
+        """Staff may stop. The decision is kept first, so it holds even when a later step fails."""
+        d = self.desk
+        d.require(user, "tech", "admin")
+        reason = text(reason, "까닭", 300)
+        with d.lock:
+            s = self.halt_state()
+            if not s["on"]:
+                s = self._switch(user, True, reason)
+        try:
+            with self._pc:
+                if self.halt_state()["n"] != s["n"]:
+                    raise Invalid("그 사이에 상태가 바뀌었습니다. 화면을 새로 고쳐 주세요.")
+                real = self._tell_pc(s)
+                if not real["installed"]:          # a switch without a gate stops nothing
+                    d.store.put_setting("ai_halt", {**s, "raised": True})
+                    self._raise(port)
+                    real = self._tell_pc(s)
+        except (Invalid, ValueError, KeyError) as e:
+            why = str(e) if isinstance(e, Invalid) else "점검 프로그램의 답을 처리하지 못했습니다."
+            raise Invalid(f"중단을 기록했지만 이 PC에서 막히는지 확인하지 못했습니다. AI 프로그램을 직접 닫아 주세요. {why}") from None
+        if not (real["installed"] and real["halted"]):
+            raise Invalid("중단을 기록했지만 이 PC에서 막히지 않습니다. AI 프로그램을 직접 닫아 주세요.")
+        return self.halt_view(user)
+
+    def _raise(self, port):
+        """The gate, put up by the switch itself: whoever may stop may do this much."""
+        key = secrets.token_hex(32)
+        with self.desk.lock:
+            self._save_key(key)
+        self._run(["install", f"http://127.0.0.1:{int(port)}"], key + "\n", urgent=True)
+        self.desk.audit(None, None, "ai_gate_on", "중단 단추가 함께 켬")
+
+    def resume(self, user, reason):
+        """Only an admin, with a reason. A gate the switch had put up goes away again."""
+        d = self.desk
+        d.require(user, "admin")
+        reason = self._reason(reason)
+        with self._pc:
+            with d.lock:
+                old = self.halt_state()
+                if not old["on"]:
+                    raise Invalid("중단한 상태가 아닙니다. 화면을 새로 고쳐 주세요.")
+                s = self._switch(user, False, reason)
+            self._restore(user, s, old["raised"])
+        return self.halt_view(user)
+
+    def _restore(self, user, s, raised):
+        try:
+            self._tell_pc(s)
+            if raised:
+                self.gate(user, False)
+        except (Invalid, ValueError, KeyError) as e:
+            why = str(e) if isinstance(e, Invalid) else "점검 프로그램의 답을 처리하지 못했습니다."
+            raise Invalid(f"중단을 풀었지만 이 PC를 되돌리지 못했습니다. ‘문지기 설정’을 확인해 주세요. {why}") from None
+
     # -- the manual: read and reported without signing in ------------------------------
     def manual(self):
         saved = self.desk.store.setting("ai_manual") or {}
         m = {**MANUAL, **saved}
-        return {"phone": m["phone"], "at": saved.get("at"),
+        return {"phone": m["phone"], "at": saved.get("at"), "halted": self.halt_state()["on"],
                 "sections": [{"key": k, "label": label, "lines": m[k]} for k, label in SECTIONS.items()]}
 
     def ask(self, question):

@@ -4,8 +4,10 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -14,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
+import uvicorn
 from fastapi.testclient import TestClient
 
 from itoc.api.app import create_app
@@ -122,6 +125,51 @@ class OnThePC(unittest.TestCase):
         self.assertTrue(j("Edit", file_path=str(self.tmp / "guard/list.json"), new_string="x"))
         self.assertTrue(j("Write", file_path=str(self.work / ".claude/settings.local.json"), content='{"disableAllHooks": true}'))
         self.assertIsNone(j("Write", file_path=str(self.work / "a.py"), content="x"))
+
+    def test_the_switch_stops_every_action(self):
+        d = skill(self.work, "fine")
+        known = {self.g.fingerprint(d)[0]: "approved"}
+        every = [("PreToolUse", t, i) for t, i in (("Skill", {"skill": "fine"}), ("Bash", {"command": "ls"}), ("Edit", {"file_path": "a"}), ("Read", {"file_path": "a"}),
+                                                   ("Agent", {"prompt": "x"}), ("WebFetch", {"url": "x"}), ("mcp__db__delete", {}))]
+        def hits():
+            return [self.judge(None, known, {"hook_event_name": ev, "tool_name": t, "tool_input": i}) for ev, t, i in every] \
+                + [self.judge(None, known, {"hook_event_name": ev, "command_name": "fine"}) for ev in ("UserPromptExpansion", "PreSkillShellCommand")]
+        def say(n, on):
+            return mock.patch.object(self.g, "post", return_value={"halt": {"n": n, "on": on, "at": AT}})
+        gone = mock.patch.object(self.g, "post", side_effect=OSError("gone"))
+        self.assertEqual(set(hits()), {None})
+        with say(5, True):
+            self.assertEqual(set(hits()), {self.g.STOPPED})
+        with gone:                                  # PIOC switched off: the stop stays
+            self.assertEqual(set(hits()), {self.g.STOPPED})
+        self.g.keep_halt({"n": 4, "on": False, "at": AT})     # an older answer that came late
+        with gone:
+            self.assertEqual(set(hits()), {self.g.STOPPED})
+        with say(6, False):
+            self.assertEqual(set(hits()), {None})
+        with gone:
+            self.assertEqual(set(hits()), {None})
+        (self.g.BASE / "halt.json").write_text("broken")
+        with gone:
+            self.assertEqual(set(hits()), {self.g.STOPPED})
+
+    def test_a_stopped_action_ends_the_turn(self):
+        self.g.keep_halt({"n": 1, "on": True, "at": AT})
+        out = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "mcp__a__b"}))), redirect_stdout(out):
+            self.assertEqual(self.g.hook(), 0)
+        r = json.loads(out.getvalue())
+        self.assertEqual((r["hookSpecificOutput"]["permissionDecision"], r["continue"]), ("deny", False))
+
+    def test_a_gate_that_sees_less_does_not_count(self):
+        p = self.tmp / ".claude/settings.json"
+        self.g.change_settings(p, True)
+        s = json.loads(p.read_text())
+        s["hooks"]["PreToolUse"][0]["matcher"] = "Skill|Bash"
+        p.write_text(json.dumps(s))
+        self.assertFalse(self.g.installed())
+        self.g.change_settings(p, True)
+        self.assertTrue(self.g.installed())
 
     def test_settings_keep_what_was_there(self):
         p = self.tmp / ".claude/settings.json"
@@ -352,6 +400,89 @@ class InPIOC(unittest.TestCase):
             self.ai.save_manual(self.emp, {})
         self.ai.save_manual(self.gm, {"phone": "1004", "ok": ["가"], "ask": ["나"], "never": ["다", ""], "done": ["라"]})
         self.assertEqual((self.ai.manual()["phone"], self.ai.manual()["sections"][2]["lines"]), ("1004", ["다"]))
+
+
+class Switch(unittest.TestCase):
+    """The stop button from PIOC to the hook that Claude Code would call, with a home of its own."""
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="itoc-test-"))
+        self.addCleanup(shutil.rmtree, self.home)
+        (self.home / "bin").mkdir()
+        self.version("2.1.358")
+        app = create_app(self.home / "data", token="launch", ticker=False)
+        self.d, self.ai = app.state.desk, app.state.desk.ai
+        self.gm, self.emp, self.tech = who(self.d, "gm"), who(self.d, "minjun"), self.d.store.one("select * from users where role='tech'")
+        self.ai.env = {"HOME": str(self.home), "PIOC_GUARD_DIR": str(self.home / "guard"), "CLAUDE_CONFIG_DIR": str(self.home / ".claude"),
+                       "PATH": f"{self.home / 'bin'}:{os.environ['PATH']}"}
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="error"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        while not self.server.started:
+            time.sleep(0.02)
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.server.should_exit = True
+        self.thread.join(10)
+
+    def version(self, v):
+        p = self.home / "bin/claude"
+        p.write_text(f"#!/bin/sh\necho '{v} (Claude Code)'\n")
+        p.chmod(0o755)
+
+    def hook(self, tool_name="mcp__db__delete"):
+        """What the installed program answers, started the way the settings say."""
+        h = json.loads((self.home / ".claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        p = subprocess.run([h["command"], *h["args"]], input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": {}}),
+                           capture_output=True, text=True, env={**os.environ, **self.ai.env}, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return "deny" in p.stdout
+
+    def test_stop_and_go_on(self):
+        with self.assertRaises(Denied):
+            self.ai.halt(self.emp, "해 봄", self.port)
+        with self.ai._busy:                        # a long job elsewhere does not hold it up
+            v = self.ai.halt(self.tech, "수상한 동작을 봄", self.port)
+        self.assertEqual((v["on"], v["installed"], v["by"]), (True, True, self.tech["name"]))
+        self.assertTrue(self.hook())
+        self.assertEqual([(b["what_label"], b["name"]) for b in self.ai.page(self.gm)["blocks"]], [("중단", "mcp__db__delete")])
+        self.assertTrue(self.ai.manual()["halted"])
+        with self.assertRaisesRegex(Invalid, "먼저 중단을"):
+            self.ai.gate(self.gm, False)
+        with self.assertRaises(Denied):
+            self.ai.resume(self.tech, "다 확인했음")
+        with self.assertRaises(Invalid):
+            self.ai.resume(self.gm, "음")
+        self.assertTrue(self.hook())
+        v = self.ai.resume(self.gm, "원인을 찾아 지움")
+        self.assertEqual((v["on"], v["installed"]), (False, False))       # it was down before
+        self.assertEqual([(r["action"], r["user_id"], r["detail"]) for r in self.d.store.q("select * from audit where action like 'ai_halt%' order by id")],
+                         [("ai_halt_on", self.tech["id"], "수상한 동작을 봄"), ("ai_halt_off", self.gm["id"], "원인을 찾아 지움")])
+        with self.assertRaisesRegex(Invalid, "중단한 상태가 아닙니다"):
+            self.ai.resume(self.gm, "한 번 더 누름")
+
+    def test_holds_without_pioc_and_leaves_a_gate_that_was_up(self):
+        self.ai.gate(self.gm, True, self.port)
+        self.assertFalse(self.hook())
+        self.ai.halt(self.gm, "중단 훈련", self.port)
+        self.close()
+        self.assertTrue(self.hook())
+        self.assertTrue(self.ai.resume(self.gm, "훈련을 마침")["installed"])
+        self.assertFalse(self.hook())
+
+    def test_says_so_when_nothing_is_stopped(self):
+        self.version("2.1.100")
+        with self.assertRaisesRegex(Invalid, "직접 닫아"):
+            self.ai.halt(self.gm, "중단 훈련", self.port)
+        v = self.ai.halt_view(self.gm)
+        self.assertEqual((v["on"], v["installed"]), (True, False))
+        self.version("2.1.358")
+        self.assertTrue(self.ai.halt(self.gm, "중단 훈련", self.port)["installed"])     # pressed again
+        self.assertTrue(self.hook())
+        self.assertFalse(self.ai.resume(self.gm, "훈련을 마침")["installed"])
 
 
 class Open(unittest.TestCase):

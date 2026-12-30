@@ -27,13 +27,13 @@ def hero(b):
     p = b.new_page(viewport={"width": 1600, "height": 760})
     p.set_content(f"""<style>
 body{{margin:0;font-family:'Noto Sans CJK KR','Malgun Gothic',sans-serif}}
-main{{width:1600px;height:760px;background:#131416;border-top:8px solid #ff5a1f;box-sizing:border-box;position:relative;overflow:hidden;color:#fff}}
-.t{{position:absolute;left:76px;top:130px;width:500px}} .k{{font-size:18px;letter-spacing:.16em;color:#ff8a5c;font-weight:700}}
-h1{{font-size:92px;line-height:1;margin:18px 0 20px;letter-spacing:-.02em}} p{{font-size:27px;line-height:1.5;margin:0;color:#e7e5df;font-weight:600}}
-span{{display:inline-block;border:1px solid #54565c;border-radius:8px;padding:7px 14px;font-size:16px;margin:0 8px 10px 0;color:#d8d6d0}}
+main{{width:1600px;height:760px;background:radial-gradient(900px 620px at 100% 0,#e4572e77,transparent 70%),radial-gradient(800px 560px at 0 100%,#1d5fd066,transparent 70%),#0b1322;position:relative;overflow:hidden;color:#fff}}
+.t{{position:absolute;left:76px;top:130px;width:500px}} .k{{font-size:18px;letter-spacing:.16em;color:#ffb59a;font-weight:700}}
+h1{{font-size:92px;line-height:1;margin:18px 0 20px;letter-spacing:-.02em}} p{{font-size:27px;line-height:1.5;margin:0;color:#d6e0f2;font-weight:600}}
+span{{display:inline-block;border:1px solid #ffffff3d;border-radius:99px;padding:7px 14px;font-size:16px;margin:0 8px 10px 0;color:#f0f5fd}}
 img{{position:absolute;border-radius:12px;box-shadow:0 26px 70px rgb(0 0 0/60%)}}</style>
 <main><div class=t><div class=k>IT OPERATIONS CENTER</div><h1>PIOC</h1><p>고장 난 화면을 찍어 보내면<br>맡을 사람까지 바로 정해지는<br>사내 IT 지원 센터</p><div style="margin-top:34px">{tags}</div></div>
-<img src="{uri('control')}" style="left:620px;top:96px;width:900px"><img src="{uri('phone-new')}" style="left:1290px;top:150px;width:250px;border:6px solid #2b2d31;border-radius:26px"></main>""")
+<img src="{uri('control')}" style="left:620px;top:96px;width:900px"><img src="{uri('phone-new')}" style="left:1290px;top:150px;width:250px;border:6px solid #22304a;border-radius:26px"></main>""")
     p.wait_for_timeout(400)
     p.screenshot(path=OUT / "hero.png")
     p.close()

@@ -151,7 +151,7 @@ function Assign() {
                   ["승인 후 배정", acc.by.admin_approved || 0, "var(--primary)"],
                   ["관리자 지정", acc.by.admin || 0, "var(--warn)"],
                   ["담당자 직접", acc.by.self || 0, "var(--ok)"],
-                  ["장애 묶음", acc.by.incident || 0, "var(--signal)"],
+                  ["장애 묶음", acc.by.incident || 0, "var(--muted)"],
                 ].map(([label, n, c]) => {
                   const total = Object.values(acc.by as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
                   return (

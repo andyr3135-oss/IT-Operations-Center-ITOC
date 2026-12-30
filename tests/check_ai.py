@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import tempfile
 import time
 import uuid
@@ -49,7 +50,11 @@ def own_home(ai):
     for name in ("calm-a", "calm-b"):
         (home / ".claude/skills" / name).mkdir()
         (home / ".claude/skills" / name / "SKILL.md").write_text(f"# {name}\n1. 작게 나눕니다.\n2. 하는 일로 이름을 짓습니다.\n")
-    ai.env = {"HOME": str(home), "PIOC_GUARD_DIR": str(home / "guard"), "CLAUDE_CONFIG_DIR": str(home / ".claude")}
+    (home / "bin").mkdir()
+    (home / "bin/claude").write_text("#!/bin/sh\necho '2.1.358 (Claude Code)'\n")
+    (home / "bin/claude").chmod(0o755)
+    ai.env = {"HOME": str(home), "PIOC_GUARD_DIR": str(home / "guard"), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+              "PATH": f"{home / 'bin'}:{os.environ['PATH']}"}
     return home
 
 
@@ -78,6 +83,8 @@ def look(theme, out):
             if cut:
                 problems.append(f"{w}{theme} {name}: 메뉴 글자 잘림 {cut}")
             text = pg.locator("body").inner_text()
+            for part in pg.locator("[data-growth]").all_inner_texts():      # the level next to a technician's own name
+                text = text.replace(part, "", 1) if part else text
             problems.extend(f"{w}{theme} {name}: 게임 용어 {g}" for g in GAME_WORDS if g in text)
             pg.screenshot(path=str(out / f"ai-{name}-{w}-{theme}.png"), full_page=True)
 
@@ -198,6 +205,39 @@ def look(theme, out):
         gate.get_by_role("button", name="끄기").click()
         gate.get_by_role("button", name="문지기 끄기").click()
         expect(gate).to_contain_text("꺼짐", timeout=20000)
+        assert "pioc_guard" not in (home / ".claude/settings.json").read_text()
+
+        # The switch: a technician stops, only the admin lets it go on.
+        pg.goto(base + "/#/select")
+        pg.get_by_role("button", name="강태호").click()
+        expect(pg.get_by_role("heading", name="내 업무")).to_be_visible()
+        pg.goto(base + "/#/ai")
+        halt = pg.get_by_role("region", name="AI 실행 중단")
+        expect(halt).to_contain_text("허용 중")
+        halt.get_by_role("button", name="모두 중단").click()
+        expect(halt).to_contain_text("문지기가 꺼져 있어 함께 켜고")
+        for w, h in SIZES:
+            pg.set_viewport_size({"width": w, "height": h})
+            shoot(pg, "halt-ask", w)
+        halt.get_by_label("까닭").select_option("자료 유출이 의심됨")
+        halt.get_by_role("button", name="지금 중단").click()
+        expect(halt).to_contain_text("AI 실행을 모두 중단함", timeout=20000)
+        expect(halt).to_contain_text("강태호")
+        expect(halt.get_by_label("다시 허용하는 까닭")).to_have_count(0)
+        assert "pioc_guard" in (home / ".claude/settings.json").read_text()
+        pg.goto(base + "/#/select")
+        pg.get_by_role("button", name="서민호").click()
+        expect(pg.get_by_role("heading", name="운영 현황")).to_be_visible()
+        pg.goto(base + "/#/safe")
+        expect(halt).to_contain_text("자료 유출이 의심됨")
+        for w, h in SIZES:
+            pg.set_viewport_size({"width": w, "height": h})
+            shoot(pg, "halted", w)
+        pg.set_viewport_size({"width": 1280, "height": 800})
+        expect(halt.get_by_role("button", name="다시 허용")).to_be_disabled()
+        halt.get_by_label("다시 허용하는 까닭").fill("원인을 찾아 지움")
+        halt.get_by_role("button", name="다시 허용").click()
+        expect(halt).to_contain_text("허용 중", timeout=20000)
         assert "pioc_guard" not in (home / ".claude/settings.json").read_text()
 
         # Admin: refuse one, approve one, take it back, change the manual.

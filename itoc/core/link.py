@@ -126,15 +126,18 @@ class Partner:
         self.desk.require(user, "admin")
         key = secrets.token_hex(32)
         with self.desk.lock:
-            tmp = self.path.with_name(self.path.name + ".new")
-            tmp.unlink(missing_ok=True)
-            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-                json.dump({"key": key}, f)
-            os.replace(tmp, self.path)
-            self.key = key
-            self.desk.store.put_setting(self.seen_key, None)
+            self._save_key(key)
             self.desk.audit(user, None, "link_key", self.name)
         return {**self.view(user), "key": key}
+
+    def _save_key(self, key):
+        tmp = self.path.with_name(self.path.name + ".new")
+        tmp.unlink(missing_ok=True)
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            json.dump({"key": key}, f)
+        os.replace(tmp, self.path)
+        self.key = key
+        self.desk.store.put_setting(self.seen_key, None)
 
     def remove(self, user):
         self.desk.require(user, "admin")

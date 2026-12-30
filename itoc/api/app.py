@@ -555,6 +555,19 @@ def create_app(data: Path | None = None, token: str | None = None, demo: bool = 
     def ai_try(request: Request):
         return ai.separation(me(request))
 
+    @app.get("/api/ai/halt")
+    def ai_halt(request: Request):
+        return ai.halt_view(me(request))
+
+    @app.post("/api/ai/halt")
+    async def ai_halt_set(request: Request):
+        u, b = me(request), await request.json()
+        if type(b.get("on")) is not bool:
+            raise Invalid("on 값이 올바르지 않습니다.")
+        if b["on"]:
+            return await run_in_threadpool(ai.halt, u, b.get("reason"), request.url.port or 80)
+        return await run_in_threadpool(ai.resume, u, b.get("reason", ""))
+
     @app.get("/api/ai/gate")
     def ai_gate(request: Request):
         return ai.gate(me(request))

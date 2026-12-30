@@ -1,11 +1,11 @@
-import { ReactNode, useEffect, useState } from "react";
-import { Ban, Check, ChevronLeft, CalendarClock, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, ScanSearch, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { ReactNode, useContext, useEffect, useState } from "react";
+import { Ban, Check, ChevronLeft, CalendarClock, CirclePlay, DoorClosed, FileText, FlaskConical, Laptop, PhoneCall, Save, OctagonX, ScanSearch, Search, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { api, Json } from "./api";
 import { go } from "./route";
-import { ago, clock, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
+import { ago, AppCtx, clock, Empty, Loading, PageHead, Panel, tno, useApp, useLoad } from "./ui";
 
 type Section = { key: "ok" | "ask" | "never" | "done"; label: string; lines: string[] };
-type Manual = { phone: string; at: string | null; sections: Section[] };
+type Manual = { halted: boolean; phone: string; at: string | null; sections: Section[] };
 const TONE: Record<string, string> = { ok: "ok", ask: "warn", never: "bad", done: "info" };
 const NAME: Record<string, string> = { ok: "정상", warn: "주의", unknown: "확인 불가", danger: "위험" };
 const LEVEL: Record<string, string> = { ok: "ok", warn: "warn", unknown: "info", danger: "bad" };
@@ -138,6 +138,50 @@ function Gate() {
   );
 }
 
+type Halted = { on: boolean; at: string | null; by: string | null; reason: string; installed: boolean | null };
+const WHY = ["수상한 동작을 봄", "자료 유출이 의심됨", "사고 신고를 받음", "중단 훈련"];
+
+/** Staff: stop everything the AI would start. Going on again is for an admin, with a reason. */
+function Halt() {
+  const app = useApp();
+  const [h, , err] = useLoad<Halted>("ai-halt", (sig) => api.get("/api/ai/halt", sig), [app.tick], 30000);
+  const [sure, setSure] = useState(false);
+  const [why, setWhy] = useState(WHY[0]);
+  const [reason, setReason] = useState("");
+  const job = useJob();
+  const set = (on: boolean) => job.run("set", () => api.post("/api/ai/halt", { on, reason: on ? why : reason }), () => {
+    app.toast(on ? "AI 실행을 모두 중단했습니다." : "AI 실행을 다시 허용했습니다.");
+    setReason("");
+  }).finally(() => { setSure(false); app.bump(); });      // a failed step still leaves a decision to show
+  const admin = app.me.role === "admin";
+  const leak = !!h?.on && h.installed !== true;
+  return (
+    <section className={`panel ai-banner ai-halt ${h?.on ? "bad" : ""}`} aria-label="AI 실행 중단">
+      <div className="row between">
+        <h2 className="row"><OctagonX size={22} aria-hidden="true" />{h?.on ? "AI 실행을 모두 중단함" : "AI 실행"}{h && !h.on && <span className="tag ok">허용 중</span>}</h2>
+        {h && !h.on && !sure && <button className="btn danger" disabled={!!job.busy} onClick={() => setSure(true)}>모두 중단</button>}
+      </div>
+      {!h && err && <div className="callout bad" role="alert">{err}</div>}
+      {h && !h.on && sure && (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); set(true); }}>
+          <span>이 PC의 Claude Code에서 스킬, 명령, 편집, MCP까지 새 실행을 모두 막습니다. 이미 돌고 있는 명령과 다른 AI 도구는 멈추지 않습니다.{h.installed === false && " 문지기가 꺼져 있어 함께 켜고, 중단을 풀면 다시 끕니다."}</span>
+          <label className="field">까닭<select value={why} onChange={(e) => setWhy(e.target.value)}>{WHY.map((w) => <option key={w}>{w}</option>)}</select></label>
+          <div className="row"><button className="btn danger" disabled={!!job.busy}>{job.busy ? "중단하는 중…" : "지금 중단"}</button><button type="button" className="btn ghost" disabled={!!job.busy} onClick={() => setSure(false)}>취소</button></div>
+        </form>
+      )}
+      {h?.on && <div>{h.by} · {clock(h.at)} · {h.reason}</div>}
+      {leak && <div className="callout bad"><b>이 PC에서 막히는지 확인하지 못했습니다.</b> 문지기가 {h.installed === false ? "꺼져 있습니다" : "켜져 있는지 알 수 없습니다"}. AI 프로그램을 직접 닫아 주세요. <button className="btn small" disabled={!!job.busy} onClick={() => set(true)}>다시 중단</button></div>}
+      {h?.on && (admin ? (
+        <form className="row" onSubmit={(e) => { e.preventDefault(); set(false); }}>
+          <input className="grow" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="다시 허용하는 까닭 (5자 이상)" aria-label="다시 허용하는 까닭" />
+          <button className="btn" disabled={!!job.busy || reason.trim().length < 5}><CirclePlay size={16} aria-hidden="true" />{job.busy ? "푸는 중…" : "다시 허용"}</button>
+        </form>
+      ) : <span className="small muted">다시 허용하는 것은 관리자만 할 수 있습니다.</span>)}
+      {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
+    </section>
+  );
+}
+
 function Separation() {
   const [rows, setRows] = useState<[string, boolean, boolean, string][] | null>(null);
   const job = useJob();
@@ -155,6 +199,7 @@ function Separation() {
 
 /** The manual and the report form. Works without signing in. */
 export function AiGuide() {
+  const app = useContext(AppCtx);      // nobody is signed in on the open page
   const [m, , err] = useLoad<Manual>("ai-manual", (sig) => api.get("/open/ai/manual", sig), []);
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState<{ q: string; items: { key: string; label: string; line: string }[] } | null>(null);
@@ -172,6 +217,7 @@ export function AiGuide() {
   return (
     <>
       <PageHead title="AI 사용" />
+      {app?.me.role === "tech" ? <Halt /> : m.halted && <div className="callout bad"><b>지금은 AI 실행이 중단되어 있습니다.</b> IT팀이 다시 허용할 때까지 기다려 주세요.</div>}
       <div className="callout bad ai-call">
         <PhoneCall size={22} aria-hidden="true" />
         <div><b>수상한 것을 이미 실행했다면 인터넷을 끊고 IT팀에 전화하세요.</b>
@@ -291,6 +337,7 @@ function Now({ p }: { p: Page }) {
     ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["7일 동안 막음", p.counts.blocked, "ok", "blocks"]];
   return (
     <>
+      <Halt />
       <div className="stats">{cells.map(([k, n, tone, to]) => <a className={`stat stat-${tone}${n ? "" : " zero"}`} key={k} href={`#/safe/${to}`}><small>{k}</small><b>{n}</b></a>)}</div>
       <div className="split">
         <Panel title="지금 할 일" className={wait.length || bad.length || missed ? "glow" : ""}>

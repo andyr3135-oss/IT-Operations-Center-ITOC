@@ -42,6 +42,9 @@ BUNDLED = {"batch", "claude-api", "claude-in-chrome", "code-review", "dataviz", 
            "steward", "update-config", "verify"}
 
 
+STOPPED = "관리자가 AI 실행을 모두 중단함"
+
+
 class Unseen(Exception):
     """Could not be looked at. Never the same as fine."""
 
@@ -258,6 +261,39 @@ def approvals() -> tuple[dict, bool]:
             raise Unseen("승인 목록을 받지 못함") from None
 
 
+def halt_file():
+    """The last switch position PIOC told: {"n", "on", "at"}. None when it was never used."""
+    try:
+        s = json.loads((BASE / "halt.json").read_text())
+        return s if type(s["n"]) is int and type(s["on"]) is bool else {"n": 0, "on": True}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"n": 0, "on": True}      # there, but not readable: stay stopped
+
+
+def keep_halt(s):
+    """Only a newer position replaces the kept one, so a late answer cannot undo a stop."""
+    old = halt_file()
+    if old is None or s["n"] > old["n"]:
+        save(BASE / "halt.json", {k: s[k] for k in ("n", "on", "at")})
+
+
+def halted() -> bool:
+    """Asked before every single action. Without PIOC the last known position holds."""
+    try:
+        s = post({"kind": "halt"})["halt"]
+    except (OSError, ValueError, KeyError):
+        s = halt_file()
+        return bool(s and s["on"])
+    if s:
+        try:
+            keep_halt(s)
+        except OSError:
+            pass                        # read only inside the AI home; PIOC's button writes it
+    return bool(s and s["on"])
+
+
 def report(block):
     """Keep the record first, then hand it over. What PIOC missed goes with the next one."""
     spool = BASE / "spool"
@@ -361,6 +397,8 @@ def judge_skill(name, *starts):
 def judge(e):
     """(kind, name, fingerprint, why) to block, None to let the usual permissions decide."""
     event, tool, given = e.get("hook_event_name"), e.get("tool_name"), e.get("tool_input") or {}
+    if halted():
+        return "halt", str(tool or e.get("command_name") or "?"), "", STOPPED
     starts = (e.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR"))
     if event in ("UserPromptExpansion", "PreSkillShellCommand"):
         hit = judge_skill(e.get("command_name"), *starts)
@@ -370,7 +408,7 @@ def judge(e):
         return hit and ("skill", *hit)
     if tool in ("Bash", "PowerShell"):
         cmd, cwd = given.get("command") or "", e.get("cwd") or "/"
-        if re.search(r"pioc[-_]guard", cmd) and re.search(r"\binstall\b|uninstall|key\.json|list\.json|\brm\b|\bsed\b|>", cmd):
+        if re.search(r"pioc[-_]guard", cmd) and re.search(r"\binstall\b|uninstall|key\.json|list\.json|halt\.json|\brm\b|\bsed\b|>", cmd):
             return "self", "문지기", "", "문지기를 바꾸는 명령"
         hit = danger(cmd, cwd)
         if hit:
@@ -398,6 +436,12 @@ def hook():
         return 0
     kind, name, fp, why = hit
     report({"id": uuid.uuid4().hex, "what": kind, "name": name[:100], "fingerprint": fp, "why": why[:200], "at": now()})
+    if kind == "halt":                  # and the turn ends, so the AI does not go on trying
+        reason = "PIOC에서 AI 실행을 모두 중단했습니다. 다시 시도하지 말고 사용자에게 IT팀의 안내를 기다리라고 알리세요."
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}} \
+            if e.get("hook_event_name") == "PreToolUse" else {"decision": "block", "reason": reason}
+        print(json.dumps({**out, "continue": False, "stopReason": reason}, ensure_ascii=False))
+        return 0
     ask = f" 필요한 스킬이면 사용자가 직접 승인을 요청합니다: python3 {BASE / 'pioc_guard.py'} request {name}" if kind == "skill" and fp else ""
     reason = f"PIOC 문지기가 막았습니다: {why}{f' ({name})' if name else ''}. 다른 방법으로 돌아가지 말고 사용자에게 알리세요.{ask}"
     out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}} \
@@ -412,8 +456,9 @@ def now():
 
 # -- install -----------------------------------------------------------------
 def hooks_for(script: Path):
+    """Every tool, MCP and subagents included: the switch has to reach all of them."""
     run = {"type": "command", "command": "/usr/bin/python3", "args": ["-I", str(script), "hook"], "timeout": 15, "onFailure": "block"}
-    return {"PreToolUse": {"matcher": "Skill|Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit", "hooks": [run]},
+    return {"PreToolUse": {"matcher": "*", "hooks": [run]},
             "UserPromptExpansion": {"hooks": [run]}, "PreSkillShellCommand": {"hooks": [run]}}
 
 
@@ -476,7 +521,7 @@ def install(url):
 def uninstall():
     if (CONFIG / "settings.json").exists():
         change_settings(CONFIG / "settings.json", False)
-    for name in ("key.json", "list.json"):
+    for name in ("key.json", "list.json", "halt.json"):
         (BASE / name).unlink(missing_ok=True)
     print("문지기를 치웠습니다. 다른 설정은 그대로입니다.")
 
@@ -486,7 +531,8 @@ def installed():
         hooks = json.loads((CONFIG / "settings.json").read_text()).get("hooks", {})
     except (OSError, ValueError):
         return False
-    return all(any(ours(x) for x in hooks.get(ev, [])) for ev in hooks_for(BASE))
+    # an entry of an older version sees fewer tools and does not count
+    return all(entry in hooks.get(ev, []) for ev, entry in hooks_for(BASE / "pioc_guard.py").items())
 
 
 def status():
@@ -497,7 +543,7 @@ def status():
     except Unseen:
         line = "승인 목록 없음 · 모든 스킬이 막힙니다"
     waiting = len(list((BASE / "spool").glob("*.json"))) if (BASE / "spool").is_dir() else 0
-    print(f"문지기: {'세워 둠' if installed() else '없음'}\n{line}\n보내지 못한 기록: {waiting}건")
+    print(f"문지기: {'세워 둠' if installed() else '없음'}\nAI 실행: {'모두 중단됨' if halted() else '중단하지 않음'}\n{line}\n보내지 못한 기록: {waiting}건")
 
 
 # -- check: read only ----------------------------------------------------------
@@ -900,6 +946,10 @@ def for_pioc(what, fp=""):
     """The buttons in PIOC: the same work, answered as JSON. The approved list comes in on stdin."""
     if what == "status":
         out = {"installed": installed()}
+    elif what == "halt":
+        keep_halt(json.load(sys.stdin))
+        # not what was asked for but what the gate would now really answer
+        out = {"installed": installed(), "halted": bool(halt_file()["on"]) and judge({"hook_event_name": "PreToolUse", "tool_name": "Read"}) is not None}
     elif what == "texts":
         out = {"texts": texts(json.load(sys.stdin))}
     elif what == "try":
@@ -921,7 +971,7 @@ def main():
     cmd, rest = (a[0], a[1:]) if a else ("", [])
     if cmd == "hook":
         return hook()
-    if cmd == "json" and rest and rest[0] in ("status", "try", "check", "room", "texts"):
+    if cmd == "json" and rest and rest[0] in ("status", "try", "check", "room", "texts", "halt"):
         return for_pioc(*rest[:2])
     if os.geteuid() == 0:
         sys.exit("일반 계정으로 실행하세요.")
