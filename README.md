@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="PIOC 대표 화면: 관리자 운영 현황과 휴대폰 요청 접수">
+  <img src="docs/screenshots/hero.webp" alt="PIOC 대표 화면: 관리자 운영 현황과 휴대폰 요청 접수">
 </p>
 
 PIOC · IT Operations Center
@@ -9,13 +9,7 @@ PIOC · IT Operations Center
 
 사원이 PC·계정·네트워크·개발 환경 문제를 사진과 함께 접수하면 분야와 우선순위를 자동으로 정하고 담당자를 배정합니다. 관리자는 왜 그렇게 정했는지 점수와 근거를 보고 승인하거나 바꿉니다. 외부 AI 서비스 없이 서버 안의 분류기와 규칙으로만 판단합니다.
 
-![stage](https://img.shields.io/badge/stage-13차%20개발판-f59e0b)
-![Python](https://img.shields.io/badge/Python-FastAPI-3776ab)
-![SQLite](https://img.shields.io/badge/SQLite-로컬%20저장-0b6f86)
-![React](https://img.shields.io/badge/React-TypeScript-0f172a)
-![PWA](https://img.shields.io/badge/PWA-설치형%20웹%20앱-5b21b6)
-![tests](https://img.shields.io/badge/단위%20·%20API%20시험-212건-15803d)
-![theme](https://img.shields.io/badge/Light%20%2F%20Dark-4%20해상도%20검증-475569)
+`13차 개발판` `Python FastAPI` `SQLite 로컬 저장` `React TypeScript` `PWA 설치형 웹 앱` `단위 · API 시험 212건` `Light / Dark 4 해상도 검증`
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
 
@@ -23,7 +17,7 @@ PIOC · IT Operations Center
 
 **네 제품이 이어지는 흐름** · PLAC 감지 → PIOC 접수 → PTAC 처리 → PDAS 보고서
 
-<p align="center"><img src="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/screenshots/four-products-demo.gif" alt="PLAC가 멈춘 웹 서비스를 찾아 PIOC에 접수하고, 담당자가 PTAC로 고친 뒤 PDAS 월간 보고서에 집계되는 시연"></p>
+<p align="center"><a href="https://raw.githubusercontent.com/andyr3135-oss/Portfolio-Data/main/docs/screenshots/four-products-demo.gif"><img src="docs/screenshots/four-products-demo.webp" alt="PLAC가 멈춘 웹 서비스를 찾아 PIOC에 접수하고, 담당자가 PTAC로 고친 뒤 PDAS 월간 보고서에 집계되는 시연 (정지 그림, 누르면 재생)" width="640"></a><br>▶ 그림을 누르면 시연이 재생됩니다 (2.3MB)</p>
 
 격리한 시험 서버와 가상 데이터로 촬영했고 기다리는 시간은 줄였습니다.
 
@@ -86,33 +80,17 @@ flowchart LR
 <table>
   <tr><th>요청 접수 · 입력하는 동안 자동 분류</th><th>배정 근거 · 담당자 점수표</th></tr>
   <tr>
-    <td><img src="docs/screenshots/new.png" alt="모니터 고장 요청을 적는 화면. 오른쪽에 PC·장비 분야, P3 보통, 관련 해결 가이드가 미리 나온다"></td>
-    <td><img src="docs/screenshots/ticket.png" alt="요청 상세. 처리 단계, 첨부 사진, 분야 확신도와 담당자별 점수"></td>
+    <td><img src="docs/screenshots/new.webp" alt="모니터 고장 요청을 적는 화면. 오른쪽에 PC·장비 분야, P3 보통, 관련 해결 가이드가 미리 나온다"></td>
+    <td><img src="docs/screenshots/ticket.webp" alt="요청 상세. 처리 단계, 첨부 사진, 분야 확신도와 담당자별 점수"></td>
   </tr>
   <tr><th>관리자 · 운영 현황</th><th>IT 담당자 · 업무 보드</th></tr>
   <tr>
-    <td><img src="docs/screenshots/control.png" alt="처리 중 요청 수, 승인 대기열, 담당자 근무 상태와 오늘 당직"></td>
-    <td><img src="docs/screenshots/board.png" alt="긴급 요청이 위에 놓인 내 업무, 배정 대기, 팀 요청 목록"></td>
-  </tr>
-  <tr><th>당직표 · 4주 앞까지</th><th>같은 장애 묶기 제안</th></tr>
-  <tr>
-    <td><img src="docs/screenshots/duty.png" alt="날짜마다 당직자 한 명을 고른 4주 달력과 빈 날 채우기 버튼"></td>
-    <td><img src="docs/screenshots/incident.png" alt="비슷한 메일 장애 요청 세 건을 한 장애로 묶자는 제안"></td>
-  </tr>
-  <tr><th>배정 정책</th><th>해결 가이드</th></tr>
-  <tr>
-    <td><img src="docs/screenshots/policy.png" alt="분야별 자동·승인·직접 정책, 확신도 기준과 점수 가중치"></td>
-    <td><img src="docs/screenshots/guides.png" alt="증상별 해결 순서를 적은 가이드 카드 목록"></td>
+    <td><img src="docs/screenshots/control.webp" alt="처리 중 요청 수, 승인 대기열, 담당자 근무 상태와 오늘 당직"></td>
+    <td><img src="docs/screenshots/board.webp" alt="긴급 요청이 위에 놓인 내 업무, 배정 대기, 팀 요청 목록"></td>
   </tr>
 </table>
 
-<table>
-  <tr><th>사원 · 내 요청</th><th>휴대폰 폭의 요청 접수</th></tr>
-  <tr>
-    <td><img src="docs/screenshots/home.png" alt="진행 중인 요청과 완료한 요청의 상태와 담당자"></td>
-    <td align="center"><img src="docs/screenshots/phone-new.png" width="260" alt="휴대폰 폭의 요청 접수 화면과 사진 찍기 버튼"></td>
-  </tr>
-</table>
+화면 6장은 [PIOC 화면 모음](docs/SCREENS.md)에 따로 두었습니다. 당직표, 장애 묶기, 배정 정책, 해결 가이드, 사원과 휴대폰 화면입니다.
 
 화면은 `.venv/bin/python -m scripts.readme_shots`로 임시 데이터에서 다시 만듭니다. 첨부 사진 자리의 색 무늬는 시험용 그림입니다.
 
