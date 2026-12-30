@@ -305,7 +305,7 @@ function Report() {
 // ---- admin ---------------------------------------------------------------------
 type Room = { runs: { name: string; code: number | null; seen: string[] }[]; unseen: string[] } | null;
 type Skill = { id: number; name: string; host: string; files: number; fingerprint: string; status: string; status_label: string; created: string; decided: string | null;
-  reason: string; by: string | null; risks: [string, string][]; room: Room; changed: boolean; source?: string };
+  reason: string; by: string | null; risks: [string, string][]; room: Room; changed: boolean; source?: string; grade: "high" | "mid" | "low" };
 type PC = { host: string; at: string; level: string; level_label: string; dirs: number; items: [string, string, string][]; ticket_id: number | null; old: boolean };
 type Block = { id: string; host: string; what_label: string; name: string; fingerprint: string; why: string; at: string };
 type Day = { on: boolean; hour: number; last: string | null; tried: string | null; error: string; new: string[]; changed: string[]; danger: number; next: string | null };
@@ -346,7 +346,7 @@ function Now({ p }: { p: Page }) {
             <ul className="members" aria-label="지금 할 일">
               {missed && <li className="member"><a className="grow" href="#/safe/checks">정기 점검을 하지 못함</a><span className="tag info">확인 불가</span></li>}
               {bad.map((c) => <li className="member" key={c.host}><a className="grow" href={c.ticket_id ? `#/ticket/${c.ticket_id}` : "#/safe/checks"}>{c.host}에서 위험 발견</a><span className="tag bad">위험</span></li>)}
-              {wait.slice(0, 5).map((s) => <li className="member" key={s.id}><a className="grow" href="#/safe/skills">{s.name}</a><span className="tag warn">{s.changed ? "내용이 바뀜" : "승인 대기"}</span></li>)}
+              {wait.slice(0, 5).map((s) => <li className="member" key={s.id}><a className="grow" href="#/safe/skills">{s.name}</a><span className={`tag ${s.grade === "high" ? "bad" : "warn"}`}>{s.grade === "high" ? "위험" : s.changed ? "내용이 바뀜" : "승인 대기"}</span></li>)}
               {wait.length > 5 && <li className="member"><a href="#/safe/skills">승인 대기 {wait.length - 5}개 더 보기</a></li>}
             </ul>
           )}
@@ -469,7 +469,7 @@ function Seen({ room }: { room: Room }) {
       <b><FlaskConical size={15} aria-hidden="true" /> 작업방에서 본 것</b>
       {room.runs.map((r) => (
         <div key={r.name}><span className="mono small">{r.name}</span>
-          <ul>{r.seen.map((x, i) => <li key={i} className={/^(미끼|지움|연결|바꿈)/.test(x) ? "hot" : ""}>{x}</li>)}{!r.seen.length && <li>눈에 띄는 행동 없음</li>}</ul></div>
+          <ul>{r.seen.map((x, i) => <li key={i} className={HOT.test(x) ? "hot" : ""}>{x}</li>)}{!r.seen.length && <li>눈에 띄는 행동 없음</li>}</ul></div>
       ))}
       <details><summary>확인 불가 {room.unseen.length}</summary><ul>{room.unseen.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
     </div>
@@ -504,7 +504,7 @@ function useDecide() {
 }
 
 function Why({ value, set }: { value: string; set: (v: string) => void }): ReactNode {
-  return <label className="field">결정한 까닭<input value={value} maxLength={300} onChange={(e) => set(e.target.value)} placeholder="무엇을 읽고 확인했는지" /></label>;
+  return <label className="field">결정한 까닭<input value={value} maxLength={300} onChange={(e) => set(e.target.value)} placeholder="무엇을 읽고 확인했는지 (5자 이상)" /></label>;
 }
 
 type File = { name: string; size: number; text: string | null; why: string; marks: [number, string, string][] };
@@ -556,41 +556,61 @@ function Content({ s }: { s: Skill }) {
   );
 }
 
-/** Skills waiting for a decision, by where they came from. Those without a finding can be approved together. */
+const GRADE = { high: ["위험", "bad", "하나씩 읽고 결정하세요."], mid: ["살펴볼 것", "warn", "볼 곳이 있거나 승인한 뒤 내용이 바뀌었습니다."], low: ["찾은 위험 없음", "", "안전하다는 뜻은 아닙니다."] } as const;
+const HOT = /^(미끼|지움|연결|바꿈|인터넷 주소)/;      // what the closed room saw
+
+/** Why a request stands where it does: the worst first. */
+function Reasons({ s }: { s: Skill }) {
+  const hot = s.room?.runs.flatMap((r) => r.seen).filter((t) => HOT.test(t)).length || 0;
+  return <>
+    {hot > 0 && <span className="tag bad">작업방에서 위험한 행동 {hot}</span>}
+    {s.risks.map(([lv, t]) => <span key={t} className={`tag ${LEVEL[lv]}`}>{t}</span>)}
+    {s.changed && <span className="tag warn">내용이 바뀜</span>}
+  </>;
+}
+
+/** Requests by risk, the riskiest on top. Only those without a finding can be approved together. */
 function Waiting({ skills }: { skills: Skill[] }) {
   const app = useApp();
   const [picked, setPicked] = useState<number[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [reason, setReason] = useState("");
   const job = useJob();
-  const plain = (s: Skill) => !s.risks.length && !s.changed;
-  const chosen = skills.filter((s) => plain(s) && picked.includes(s.id)).map((s) => s.id);
-  const groups = [...new Set(skills.map((s) => s.source || "출처 모름"))].map((g) => [g, skills.filter((s) => (s.source || "출처 모름") === g)] as const);
+  const low = skills.filter((s) => s.grade === "low");
+  const chosen = low.filter((s) => picked.includes(s.id)).map((s) => s.id);
+  const from = (s: Skill) => s.source || "출처 모름";
   const flip = (ids: number[], on: boolean) => setPicked((xs) => (on ? [...new Set([...xs, ...ids])] : xs.filter((x) => !ids.includes(x))));
-  if (skills.length === 1) return <section className="list"><h2>승인 대기<span className="count">1</span></h2><Pending s={skills[0]} /></section>;
+  const row = (s: Skill) => (
+    <li className="ai-wait" key={s.id}>
+      <div className="row">
+        {s.grade === "low" && <input type="checkbox" checked={chosen.includes(s.id)} onChange={(e) => flip([s.id], e.target.checked)} aria-label={`${s.name} 고르기`} />}
+        <span className="grow"><b>{s.name}</b> <span className="muted small">파일 {s.files}개{s.grade !== "low" && ` · ${from(s)}`} · {ago(s.created)}</span></span>
+        <button className="btn small" aria-expanded={open === s.id} aria-label={`${s.name} ${open === s.id ? "접기" : "열기"}`} onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? "접기" : "열기"}</button>
+      </div>
+      {s.grade !== "low" && open !== s.id && <div className="ai-tags"><Reasons s={s} /></div>}
+      {open === s.id && <Pending s={s} />}
+    </li>
+  );
   return (
     <section className="list">
       <h2>승인 대기<span className="count">{skills.length}</span></h2>
       <div className="stack">
-        {groups.map(([g, xs]) => {
-          const ids = xs.filter(plain).map((s) => s.id);
-          return (
-            <Panel key={g} title={g} actions={ids.length > 0 && <label className="ai-check"><input type="checkbox" checked={ids.every((i) => chosen.includes(i))} onChange={(e) => flip(ids, e.target.checked)} aria-label={`${g}에서 위험이 없는 것 모두 고르기`} />모두 고르기 {ids.length}</label>}>
-              <ul className="members">
-                {xs.map((s) => (
-                  <li className="ai-wait" key={s.id}>
-                    <div className="row">
-                      <input type="checkbox" checked={chosen.includes(s.id)} disabled={!plain(s)} onChange={(e) => flip([s.id], e.target.checked)} aria-label={`${s.name} 고르기`} />
-                      <span className="grow"><b>{s.name}</b> <span className="muted small">파일 {s.files}개</span></span>
-                      {s.changed && <span className="tag warn">내용이 바뀜</span>}
-                      {s.risks.length > 0 && <span className={`tag ${LEVEL[s.risks[0][0]]}`}>볼 곳 {s.risks.length}</span>}
-                      <button className="btn small" aria-expanded={open === s.id} aria-label={`${s.name} ${open === s.id ? "접기" : "열기"}`} onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? "접기" : "열기"}</button>
-                    </div>
-                    {open === s.id && <Pending s={s} />}
-                  </li>
-                ))}
-              </ul>
-            </Panel>
+        {(["high", "mid", "low"] as const).map((g) => {
+          const xs = skills.filter((s) => s.grade === g);
+          const [label, tone, hint] = GRADE[g];
+          return xs.length > 0 && (
+            <section className={`panel ai-grade ${tone}`} key={g} aria-label={`${label} ${xs.length}개`}>
+              <div className="row"><h3>{label}</h3><span className="count">{xs.length}</span><span className="small muted">{hint}</span></div>
+              {g !== "low" ? <ul className="members">{xs.map(row)}</ul> : [...new Set(xs.map(from))].map((src) => {
+                const ids = xs.filter((s) => from(s) === src).map((s) => s.id);
+                return (
+                  <div key={src}>
+                    <div className="row between"><b className="muted">{src}</b><label className="ai-check"><input type="checkbox" checked={ids.every((i) => chosen.includes(i))} onChange={(e) => flip(ids, e.target.checked)} aria-label={`${src}에서 위험이 없는 것 모두 고르기`} />모두 고르기 {ids.length}</label></div>
+                    <ul className="members">{xs.filter((s) => from(s) === src).map(row)}</ul>
+                  </div>
+                );
+              })}
+            </section>
           );
         })}
         {chosen.length > 0 && (

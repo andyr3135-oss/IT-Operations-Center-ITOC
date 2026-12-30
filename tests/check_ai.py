@@ -163,7 +163,11 @@ def look(theme, out):
         pg.set_viewport_size({"width": 1280, "height": 800})
         tabs.get_by_role("link", name="스킬 목록").click()
         pg.get_by_label("내 스킬에서 위험이 없는 것 모두 고르기").check()
-        expect(pg.get_by_label("helper 고르기", exact=True)).to_be_disabled()
+        expect(pg.get_by_label("helper 고르기", exact=True)).to_have_count(0)
+        order = pg.locator(".ai-grade h3")
+        expect(order).to_have_text(["위험", "살펴볼 것", "찾은 위험 없음"])          # the riskiest on top
+        expect(pg.locator(".ai-wait").first).to_contain_text("room-fake")
+        expect(pg.locator(".ai-grade").first).to_contain_text("작업방에서 위험한 행동 3")
         for w, h in SIZES:
             pg.set_viewport_size({"width": w, "height": h})
             shoot(pg, "waiting", w)

@@ -39,6 +39,8 @@ LOGIN = "@guard"                      # the requester of these tickets; nobody c
 LEVELS = {"ok": "정상", "warn": "주의", "unknown": "확인 불가", "danger": "위험"}
 STATES = {"pending": "승인 대기", "approved": "승인", "rejected": "거절", "revoked": "승인 거둠"}
 WHAT = {"skill": "스킬", "command": "명령", "self": "문지기", "halt": "중단"}
+GRADES = ("high", "mid", "low")         # read one by one, look at it, nothing was found
+HOT = ("미끼를 읽음", "지움", "바꿈", "연결하려 함", "인터넷 주소를 찾으려 함")      # what the closed room saw
 LOG = {"ask": "요청", "decide": "승인", "block": "차단", "stop": "중단"}
 ACTS = {"ai_skill_approved": ("decide", "승인"), "ai_skill_rejected": ("decide", "거절"), "ai_skill_revoked": ("decide", "승인 거둠"),
         "ai_skill_replaced": ("ask", "요청 바뀜"), "ai_halt_on": ("stop", "모두 중단"), "ai_halt_off": ("stop", "다시 허용"),
@@ -115,6 +117,14 @@ def check_room(r):
         runs.append({"name": text(x.get("name"), "name", 200), "code": x.get("code"),
                      "seen": [text(s, "seen", 400) for s in rows(x.get("seen"), "seen", 50)]})
     return {"runs": runs, "unseen": [text(s, "unseen", 400) for s in rows(r.get("unseen"), "unseen", 30)]}
+
+
+def grade(data):
+    """How carefully a request has to be read, from its text, the closed room and what was approved before."""
+    seen = [x for r in (data.get("room") or {}).get("runs", []) for x in r["seen"]]
+    if any(lv == "danger" for lv, _ in data.get("risks") or []) or any(x.startswith(HOT) for x in seen):
+        return "high"
+    return "mid" if data.get("risks") or data.get("changed") else "low"
 
 
 def changes(old, new):
@@ -401,8 +411,8 @@ class Guard(Partner):
         found = [r for i in dict.fromkeys(ids) if (r := s.one("select * from ai_skills where id=?", (i,)))]
         if len(found) != len(set(ids)) or any(r["status"] != "pending" for r in found):
             raise Invalid("이미 결정한 스킬이 섞여 있습니다. 화면을 새로 고쳐 주세요.")
-        if any(r["data"]["risks"] or r["data"].get("changed") for r in found):
-            raise Invalid("위험이 있거나 내용이 바뀐 스킬은 하나씩 결정해 주세요.")
+        if any(grade(r["data"]) != "low" for r in found):
+            raise Invalid("위험이 있거나 내용이 바뀐 스킬은 하나씩 읽고 결정해 주세요.")
         kept = self._remember(found)
         with d.lock:
             if any(s.one("select status from ai_skills where id=?", (r["id"],))["status"] != "pending" for r in found):
@@ -600,8 +610,10 @@ class Guard(Partner):
         d.require(user, "admin")
         people, now = d.people(), d.now()
         skills = [{k: r[k] for k in ("id", "name", "host", "files", "status", "created", "decided", "reason")} | r["data"]
-                  | {"fingerprint": r["fingerprint"][:12], "status_label": STATES[r["status"]], "by": people[r["decided_by"]]["name"] if r["decided_by"] in people else None}
+                  | {"fingerprint": r["fingerprint"][:12], "status_label": STATES[r["status"]], "grade": grade(r["data"]), "by": people[r["decided_by"]]["name"] if r["decided_by"] in people else None}
                   for r in s.q("select * from ai_skills order by status!='pending', coalesce(decided, created) desc limit 600")]
+        # the riskiest request first, and among equals the one that waits longest
+        skills.sort(key=lambda x: (0, GRADES.index(x["grade"]), x["created"], x["id"]) if x["status"] == "pending" else (1,))
         checks = [{**r, "items": r.pop("data"), "level_label": LEVELS[r["level"]], "old": r["at"] < iso(now - OLD)}
                   for r in s.q("select * from ai_checks order by case level when 'danger' then 0 when 'unknown' then 1 when 'warn' then 2 else 3 end, at desc")]
         week = iso(now - timedelta(days=7))

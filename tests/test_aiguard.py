@@ -476,6 +476,34 @@ class Switch(unittest.TestCase):
         self.assertTrue(self.ai.resume(self.gm, "훈련을 마침")["installed"])
         self.assertFalse(self.hook())
 
+    def test_the_riskiest_request_comes_first(self):
+        """By grade, not by the order they came in; only what has no finding may be approved together."""
+        ai, gm = self.ai, self.gm
+        room = lambda *seen: {"runs": [{"name": "a.sh", "code": 0, "seen": list(seen)}], "unseen": []}
+        def ask(name, fp, risks=(), **m):
+            ai.handle({"schema": 1, "host": "dev-pc", "kind": "request", "name": name, "fingerprint": fp * 64, "files": 1, "risks": [list(x) for x in risks], **m})
+        ask("calm", "1")
+        ask("warned", "2", [("warn", "바깥으로 연결함")])
+        ask("bad", "3", [("warn", "바깥으로 연결함"), ("danger", "인터넷에서 받은 것을 곧바로 실행함")])
+        ask("caught", "4", room=room("실행한 프로그램: cat", "미끼를 읽음: ~/.ssh/id_rsa"))
+        ask("watched", "5", room=room("실행한 프로그램: ls"))
+        ask("calm", "6")
+        got = lambda: [(x["name"], x["grade"]) for x in ai.page(gm)["skills"] if x["status"] == "pending"]
+        self.assertEqual(got(), [("bad", "high"), ("caught", "high"), ("warned", "mid"), ("calm", "low"), ("watched", "low"), ("calm", "low")])
+        ids = {x["fingerprint"][0]: x["id"] for x in ai.page(gm)["skills"]}
+        for one in "234":
+            with self.assertRaisesRegex(Invalid, "하나씩"):
+                ai.approve_many(gm, [ids["1"], ids[one]], "글을 모두 읽음")
+        for reason in ("", "    ", "확인"):
+            with self.assertRaisesRegex(Invalid, "까닭"):
+                ai.decide(gm, ids["3"], "approved", reason)
+            with self.assertRaisesRegex(Invalid, "까닭"):
+                ai.approve_many(gm, [ids["1"]], reason)
+        self.assertEqual(len(got()), 6)                      # nothing was decided
+        ai.approve_many(gm, [ids["1"], ids["5"]], "글을 모두 읽음")
+        ask("calm", "7")                                     # another version of an approved one
+        self.assertEqual(got(), [("bad", "high"), ("caught", "high"), ("warned", "mid"), ("calm", "mid"), ("calm", "low")])
+
     def test_one_page_of_records(self):
         """Who, when, what and why for requests, decisions, blocks and stops."""
         ai, gm = self.ai, self.gm
