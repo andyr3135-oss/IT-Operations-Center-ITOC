@@ -22,6 +22,7 @@ from pathlib import Path
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
+from tests import screens
 from itoc.api.app import create_app
 
 SIZES = [(390, 844), (768, 1024), (1280, 800), (1600, 1000)]
@@ -84,7 +85,7 @@ def app_of(server):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=tempfile.mkdtemp(prefix="itoc-screens-"),
+    ap.add_argument("--out", default=screens("browser"),
                     help="화면 저장 위치 (기본: 임시 디렉터리, docs/screens에는 고른 화면만 둔다)")
     ap.add_argument("--theme", choices=THEMES, help="한 테마만 검사 (두 테마를 따로 동시에 돌릴 때)")
     ap.add_argument("--width", type=int, action="append", choices=[w for w, _ in SIZES], help="이 너비만 검사 (여러 번 지정 가능)")

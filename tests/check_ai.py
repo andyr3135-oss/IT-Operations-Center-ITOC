@@ -15,6 +15,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from tests import screens
 from itoc.core.link import sign
 from tests.check_browser import GAME_WORDS, SIZES, THEMES, app_of, serve
 
@@ -325,7 +326,7 @@ def look(theme, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=tempfile.mkdtemp(prefix="itoc-screens-"))
+    ap.add_argument("--out", default=screens("ai"))
     out = Path(ap.parse_args().out)
     out.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(2) as pool:

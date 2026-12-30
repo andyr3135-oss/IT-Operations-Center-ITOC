@@ -8,11 +8,13 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from tests import screens
 from tests.check_browser import PERSONA, serve
 
 
 def main():
     data = Path(tempfile.mkdtemp(prefix="itoc-stability-"))
+    out = screens("stability")
     base, server = serve(data / "db")
     sessions = server.config.app.state.sessions
     gone = "서버에 연결할 수 없습니다. 다시 연결하고 있습니다."
@@ -36,7 +38,7 @@ def main():
         expect(pg.get_by_text(gone)).to_be_visible()
         expect(pg.locator(".page .callout.bad")).to_have_count(1)   # said once
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "가로 넘침"
-        pg.screenshot(path=str(data / "down.png"))
+        pg.screenshot(path=str(out / "down.png"))
         pg.unroute("**/api/**")
         expect(pg.get_by_text(gone)).to_be_hidden(timeout=9000)
         expect(pg.locator(".pulse")).to_have_count(0)
@@ -63,7 +65,7 @@ def main():
         fault = pg.get_by_role("alert").filter(has_text="화면을 표시하지 못했습니다.")
         expect(fault).to_be_visible()
         expect(pg.locator(".tabs")).to_be_visible()
-        pg.screenshot(path=str(data / "fault.png"))
+        pg.screenshot(path=str(out / "fault.png"))
         pg.goto(base + "/#/control")
         expect(pg.locator(".stats")).to_be_visible()
 
@@ -81,7 +83,7 @@ def main():
         item.get_by_role("button", name=desk.user(old)["name"]).click()
         expect(pg.locator(".toast.bad")).to_contain_text("추천이 바뀌었습니다")
         assert desk.ticket(tid)["assignee_id"] is None, "본 적 없는 담당자에게 배정됨"
-        pg.screenshot(path=str(data / "approve.png"))
+        pg.screenshot(path=str(out / "approve.png"))
         item.get_by_role("button", name=desk.user(new)["name"]).click()
         expect(pg.locator(".toast", has_text=desk.user(new)["name"])).to_be_visible()
         assert desk.ticket(tid)["assignee_id"] == new
@@ -93,7 +95,7 @@ def main():
         expect(pg.get_by_role("heading", name="입장 토큰이 필요합니다")).to_be_visible()
         b.close()
     server.should_exit = True
-    print(f"OK · 끊김, 복구, 느린 응답, 화면 오류, 바뀐 추천, 재시작 · 화면 {data}")
+    print(f"OK · 끊김, 복구, 느린 응답, 화면 오류, 바뀐 추천, 재시작 · 화면 {out}")
 
 
 if __name__ == "__main__":

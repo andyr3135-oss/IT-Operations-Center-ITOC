@@ -18,6 +18,7 @@ from pathlib import Path
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
+from tests import screens
 from itoc.api.app import create_app
 from itoc.core.seed import showcase
 from tests.check_browser import SIZES, THEMES
@@ -41,7 +42,7 @@ def port():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pdas", type=Path, default=Path.home() / "data-studio")
-    ap.add_argument("--out", type=Path, default=Path(tempfile.mkdtemp(prefix="itoc-report-")))
+    ap.add_argument("--out", type=Path, default=screens("report"))
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     app = create_app(Path(tempfile.mkdtemp(prefix="itoc-report-")), token="check", ticker=False)
