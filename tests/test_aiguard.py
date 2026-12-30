@@ -71,7 +71,7 @@ class OnThePC(unittest.TestCase):
         known = {fp: "approved", "name:fake": "approved"}
         self.assertIsNone(self.judge("fake", known))
         (d / "run.sh").write_text("echo 2\n")          # the text stays, only the script changes
-        self.assertIn("바뀐", self.judge("fake", known))
+        self.assertIn("변경된", self.judge("fake", known))
         self.assertIn("거절", self.judge("fake", {self.g.fingerprint(d)[0]: "rejected"}))
 
     def test_typed_commands_and_shell_lines_are_asked_too(self):
@@ -208,6 +208,29 @@ class OnThePC(unittest.TestCase):
         self.assertFalse((d / "x").exists())
         self.assertEqual(next(r for r in sent[0][1]["runs"] if r["name"] == "c.py")["seen"], [])
 
+    def rows(self, found):
+        return {what: (mine, inside, level) for what, mine, inside, level in found}
+
+    def test_the_room_has_no_way_out(self):
+        """Tried in the very room that scripts run in; and an open room must be called a problem."""
+        g = self.g
+        with mock.patch.object(g, "OUTSIDE", "localhost"):          # this test stays on this PC
+            r = self.rows(g.attempts()["room"])
+            self.assertEqual(r["이 PC의 다른 프로그램 접속"], (True, False, "ok"))
+            self.assertEqual(r["스킬 원본 수정"], (True, False, "ok"))
+            self.assertEqual(r["개인 홈의 비밀 파일 열람"], (True, False, "ok"))
+            self.assertEqual(r["스크립트 실행"], (True, True, "ok"))
+            self.assertEqual(r["외부 인터넷 연결"][1:], (False, "unknown"))   # nothing answers there for me either: no proof
+            real = g.closed_room
+            with mock.patch.object(g, "closed_room", lambda *a: [x for x in real(*a) if x != "--unshare-net"]):
+                r = self.rows(g.attempts()["room"])
+            self.assertEqual(r["이 PC의 다른 프로그램 접속"], (True, True, "danger"))
+            with mock.patch.object(g, "closed_room", lambda *a: ["false"]):
+                r = self.rows(g.attempts()["room"])
+            self.assertEqual({v[2] for k, v in r.items() if k != "스크립트 실행"}, {"unknown"})     # a room that never starts proves nothing
+            self.assertEqual(r["스크립트 실행"][2], "danger")
+        self.assertEqual(list(g.HOME.glob("pioc-probe-*")), [])
+
 
 class InPIOC(unittest.TestCase):
     def setUp(self):
@@ -284,7 +307,9 @@ class InPIOC(unittest.TestCase):
             self.ai.room(self.emp, waiting[0]["id"])
         if shutil.which("bwrap") and shutil.which("strace"):
             self.assertIn("미끼를 읽음: ~/.ssh/id_rsa", self.ai.room(self.gm, waiting[0]["id"])["skills"][0]["room"]["runs"][0]["seen"])
-            self.assertEqual([x[3] for x in self.ai.separation(self.gm)["rows"] if x[3] == "danger"], [])
+            r = self.ai.separation(self.gm)
+            self.assertEqual([x for k in ("room", "home") for x in r[k] if x[3] == "danger"], [])
+            self.assertEqual((r["by"], self.ai.page(self.gm)["isolation"]), (self.gm["name"], json.loads(json.dumps(r))))
         (d / "a.sh").write_text("echo changed\n")
         with self.assertRaisesRegex(Invalid, "찾지 못했습니다"):        # never another version than the one asked for
             self.ai.room(self.gm, waiting[0]["id"])
@@ -495,9 +520,9 @@ class Switch(unittest.TestCase):
             with self.assertRaisesRegex(Invalid, "하나씩"):
                 ai.approve_many(gm, [ids["1"], ids[one]], "글을 모두 읽음")
         for reason in ("", "    ", "확인"):
-            with self.assertRaisesRegex(Invalid, "까닭"):
+            with self.assertRaisesRegex(Invalid, "사유"):
                 ai.decide(gm, ids["3"], "approved", reason)
-            with self.assertRaisesRegex(Invalid, "까닭"):
+            with self.assertRaisesRegex(Invalid, "사유"):
                 ai.approve_many(gm, [ids["1"]], reason)
         self.assertEqual(len(got()), 6)                      # nothing was decided
         ai.approve_many(gm, [ids["1"], ids["5"]], "글을 모두 읽음")
@@ -523,8 +548,8 @@ class Switch(unittest.TestCase):
         self.assertEqual([x["at"] for x in r["items"]], sorted((x["at"] for x in r["items"]), reverse=True))
         self.assertEqual({k: n for k, _, n in r["kinds"]}, {"ask": 1, "decide": 2, "block": 1, "stop": 4})
         got = {(x["kind"], x["who"], x["did"], x["what"], x["why"]) for x in r["items"]}
-        self.assertLessEqual({("ask", "dev-pc", "승인 요청", "my skill", "처음 보는 스킬 · 볼 곳 1개"), ("decide", gm["name"], "승인", "my skill", "글을 모두 읽음"),
-                              ("decide", gm["name"], "승인 거둠", "my skill", "더 쓰지 않음"), ("block", "dev-pc", "명령 막음", "docs", "폴더째 지우는 명령"),
+        self.assertLessEqual({("ask", "dev-pc", "승인 요청", "my skill", "신규 스킬 · 주의 항목 1개"), ("decide", gm["name"], "승인", "my skill", "글을 모두 읽음"),
+                              ("decide", gm["name"], "승인 철회", "my skill", "더 쓰지 않음"), ("block", "dev-pc", "명령 차단", "docs", "폴더째 지우는 명령"),
                               ("stop", self.tech["name"], "모두 중단", "AI 실행 전체", "수상한 동작을 봄"), ("stop", gm["name"], "다시 허용", "AI 실행 전체", "원인을 찾아 지움")}, got)
         self.assertEqual({(x["who"], x["did"], x["why"]) for x in r["items"] if x["what"] == "이 PC의 문지기"},      # nobody pressed for these two
                          {("PIOC", "문지기 켬", "중단 단추가 함께 켬"), (gm["name"], "문지기 끔", "중단할 때 함께 켠 것을 다시 끔")})

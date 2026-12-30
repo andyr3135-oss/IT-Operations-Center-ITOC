@@ -610,6 +610,7 @@ select.month { width: auto; min-width: 220px; }
 .ai-sec.ok { border-top-color: var(--ok); } .ai-sec.warn { border-top-color: var(--warn); } .ai-sec.bad { border-top-color: var(--bad); } .ai-sec.info { border-top-color: var(--p3); }
 .ai-sec h2 { margin: 0 0 10px; font-size: 20px; }
 .ai-sec ul, .ai-room ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.ai-tries { display: grid; gap: 18px 28px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); } .ai-try { display: grid; gap: 8px; align-content: start; } .ai-try h3 { margin: 0; font-size: 17px; }
 .ai-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .ai-lines li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; } .ai-lines .tag { flex: none; } .ai-lines li > :last-child { min-width: 0; }
 .ai-scroll { max-height: 340px; overflow-y: auto; }
@@ -630,7 +631,7 @@ select.month { width: auto; min-width: 220px; }
   .ai-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ai-log, .ai-log tbody { display: block; } .ai-log thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ai-log tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .ai-log tr:last-child { border-bottom: 0; }
-  .ai-log td { padding: 0; border: 0; } .ai-log td:nth-child(3), .ai-log td:nth-child(4) { flex: 1 0 100%; } .ai-log td:nth-child(4)::before { content: "왜 "; color: var(--muted); }
+  .ai-log td { padding: 0; border: 0; } .ai-log td:nth-child(3), .ai-log td:nth-child(4) { flex: 1 0 100%; } .ai-log td:nth-child(4)::before { content: "사유 "; color: var(--muted); }
 }
 .ai-gate { padding: 14px 18px; display: grid; gap: 12px; }
 .ai-no { font-size: 30px; }

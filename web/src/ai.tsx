@@ -53,7 +53,7 @@ function PcCheck({ changed }: { changed?: () => void }) {
       <div className="row between">
         <div className="row"><Laptop size={24} aria-hidden="true" />
           <div><h2>{r ? `점검 결과: ${NAME[r.level]}` : "내 PC 점검"}</h2>
-            <span className="small muted">{r ? `${r.host} · ${clock(r.at)} · AI 폴더 ${r.dirs}개를 봄` : "읽기만 합니다. 보내기 전에는 저장하지 않습니다."}</span></div>
+            <span className="small muted">{r ? `${r.host} · ${clock(r.at)} · AI 폴더 ${r.dirs}개 점검` : "읽기만 합니다. 보내기 전에는 저장하지 않습니다."}</span></div>
         </div>
         <div className="row">
           {r && fresh.length > 0 && <button className="btn" disabled={!!job.busy} onClick={() => job.run("ask", () => api.post(`/api/ai/look/${r.id}/request`, { fingerprints: fresh.map((s) => s.fingerprint) }), () => {
@@ -92,14 +92,14 @@ function Preview({ r }: { r: Look }) {
   const mine = r.skills.filter((s) => s.gated);
   const names = [...new Set(mine.map((s) => s.name))];
   const shut = names.filter((n) => mine.some((s) => s.name === n && s.status !== "approved"));   // every place of a name has to be approved
-  const why = (n: string) => { const st = mine.filter((s) => s.name === n).map((s) => s.status); return st.includes("rejected") ? "거절" : st.includes("revoked") ? "승인 거둠" : st.includes("pending") ? "승인 대기" : "요청 안 함"; };
+  const why = (n: string) => { const st = mine.filter((s) => s.name === n).map((s) => s.status); return st.includes("rejected") ? "거절" : st.includes("revoked") ? "승인 철회" : st.includes("pending") ? "승인 대기" : "요청 안 함"; };
   const unseen = r.items.filter(([a, lv]) => a === "스킬" && lv === "unknown").length;
   const outside = r.skills.length - mine.length;
   return (
-    <div className="stack" role="group" aria-label="켜면 달라지는 것">
-      <div className="ai-pre"><div className="ok"><span>계속 실행됨</span><b>{names.length - shut.length}</b></div><div className="bad"><span>막힘</span><b>{shut.length + unseen}</b></div></div>
-      {shut.length > 0 && <details open={shut.length <= 8}><summary>막히는 스킬 {shut.length}</summary><ul className="ai-lines ai-scroll">{shut.map((n) => <li key={n}><span className="tag warn">{why(n)}</span><span>{n}</span></li>)}</ul></details>}
-      {unseen > 0 && <span className="small">확인할 수 없는 스킬 {unseen}개도 막힙니다.</span>}
+    <div className="stack" role="group" aria-label="적용 시 영향">
+      <div className="ai-pre"><div className="ok"><span>실행 허용</span><b>{names.length - shut.length}</b></div><div className="bad"><span>차단</span><b>{shut.length + unseen}</b></div></div>
+      {shut.length > 0 && <details open={shut.length <= 8}><summary>차단 대상 스킬 {shut.length}</summary><ul className="ai-lines ai-scroll">{shut.map((n) => <li key={n}><span className="tag warn">{why(n)}</span><span>{n}</span></li>)}</ul></details>}
+      {unseen > 0 && <span className="small">확인 불가 스킬 {unseen}개도 차단됩니다.</span>}
       <span className="small muted">Claude Code에 내장된 스킬은 그대로 실행됩니다. 다른 작업 폴더에 든 스킬은 세지 않았습니다.{outside > 0 && ` Codex 같은 다른 AI 도구의 스킬 ${outside}개는 막지 못합니다.`}</span>
       {shut.length > 0 && <div><a className="btn small" href="#/safe/skills">스킬 목록에서 먼저 정리</a></div>}
     </div>
@@ -129,7 +129,7 @@ function Gate() {
       {sure && !on && pre && <Preview r={pre} />}
       {sure && (
         <div className="callout warn row between">
-          <span>{on ? "승인하지 않은 스킬도 다시 실행됩니다." : "이 PC의 Claude Code에서 승인하지 않은 스킬이 모두 막힙니다. 언제든 끌 수 있습니다."}</span>
+          <span>{on ? "승인하지 않은 스킬도 다시 실행됩니다." : "이 PC의 Claude Code에서 승인하지 않은 스킬이 모두 차단됩니다. 필요하면 언제든 해제할 수 있습니다."}</span>
           <span className="row"><button className="btn small" onClick={() => setSure(false)}>취소</button><button className="btn small primary" onClick={() => set(!on)}>{on ? "문지기 끄기" : "문지기 켜기"}</button></span>
         </div>
       )}
@@ -139,7 +139,7 @@ function Gate() {
 }
 
 type Halted = { on: boolean; at: string | null; by: string | null; reason: string; installed: boolean | null };
-const WHY = ["수상한 동작을 봄", "자료 유출이 의심됨", "사고 신고를 받음", "중단 훈련"];
+const WHY = ["이상 동작 확인", "자료 유출 의심", "사고 신고 접수", "중단 훈련"];
 
 /** Staff: stop everything the AI would start. Going on again is for an admin, with a reason. */
 function Halt() {
@@ -165,15 +165,15 @@ function Halt() {
       {h && !h.on && sure && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); set(true); }}>
           <span>이 PC의 Claude Code에서 스킬, 명령, 편집, MCP까지 새 실행을 모두 막습니다. 이미 돌고 있는 명령과 다른 AI 도구는 멈추지 않습니다.{h.installed === false && " 문지기가 꺼져 있어 함께 켜고, 중단을 풀면 다시 끕니다."}</span>
-          <label className="field">까닭<select value={why} onChange={(e) => setWhy(e.target.value)}>{WHY.map((w) => <option key={w}>{w}</option>)}</select></label>
+          <label className="field">사유<select value={why} onChange={(e) => setWhy(e.target.value)}>{WHY.map((w) => <option key={w}>{w}</option>)}</select></label>
           <div className="row"><button className="btn danger" disabled={!!job.busy}>{job.busy ? "중단하는 중…" : "지금 중단"}</button><button type="button" className="btn ghost" disabled={!!job.busy} onClick={() => setSure(false)}>취소</button></div>
         </form>
       )}
       {h?.on && <div>{h.by} · {clock(h.at)} · {h.reason}</div>}
-      {leak && <div className="callout bad"><b>이 PC에서 막히는지 확인하지 못했습니다.</b> 문지기가 {h.installed === false ? "꺼져 있습니다" : "켜져 있는지 알 수 없습니다"}. AI 프로그램을 직접 닫아 주세요. <button className="btn small" disabled={!!job.busy} onClick={() => set(true)}>다시 중단</button></div>}
+      {leak && <div className="callout bad"><b>이 PC에서 차단 여부를 확인하지 못했습니다.</b> 문지기가 {h.installed === false ? "꺼져 있습니다" : "켜져 있는지 알 수 없습니다"}. AI 프로그램을 직접 닫아 주세요. <button className="btn small" disabled={!!job.busy} onClick={() => set(true)}>다시 중단</button></div>}
       {h?.on && (admin ? (
         <form className="row" onSubmit={(e) => { e.preventDefault(); set(false); }}>
-          <input className="grow" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="다시 허용하는 까닭 (5자 이상)" aria-label="다시 허용하는 까닭" />
+          <input className="grow" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="허용 재개 사유 (5자 이상)" aria-label="허용 재개 사유" />
           <button className="btn" disabled={!!job.busy || reason.trim().length < 5}><CirclePlay size={16} aria-hidden="true" />{job.busy ? "푸는 중…" : "다시 허용"}</button>
         </form>
       ) : <span className="small muted">다시 허용하는 것은 관리자만 할 수 있습니다.</span>)}
@@ -182,16 +182,38 @@ function Halt() {
   );
 }
 
-function Separation() {
-  const [rows, setRows] = useState<[string, boolean, boolean, string][] | null>(null);
+type Try = [string, boolean, boolean, string];
+type Isolation = { at: string; by: string; room: Try[]; home: Try[] };
+
+/** The closed room and the AI's own home, tried for real. The last answer stays with its time. */
+function Separation({ last }: { last: Isolation | null }) {
+  const [now, setNow] = useState<Isolation | null>(null);
   const job = useJob();
-  const yes = (b: boolean) => (b ? "됨" : "안 됨");
+  const seen = now || last;
+  const yes = (b: boolean) => (b ? "가능" : "불가");
+  const group = (name: string, who: string, hint: string, rows: Try[]) => {
+    const bad = rows.filter((r) => r[3] === "danger").length, dark = rows.filter((r) => r[3] === "unknown").length;
+    return (
+      <section className="ai-try" aria-label={`${name} 확인 결과`}>
+        <div className="row"><h3>{name}</h3><span className={`tag ${bad ? "bad" : dark ? "info" : "ok"}`}>{bad ? `이상 ${bad}` : dark ? `확인 불가 ${dark}` : "차단 확인"}</span></div>
+        <span className="small muted">{hint}</span>
+        <ul className="ai-lines">{rows.map(([what, mine, ai, lv]) => <li key={what}><span className={`tag ${LEVEL[lv]}`}>{lv === "ok" ? "정상" : lv === "danger" ? "이상" : "확인 불가"}</span><span>{what} <span className="muted">내 계정 {yes(mine)} · {who} {yes(ai)}</span></span></li>)}</ul>
+      </section>
+    );
+  };
   return (
-    <Panel title="AI 전용 홈" icon={<ShieldCheck size={18} aria-hidden="true" />}>
+    <Panel title="격리 확인" icon={<ShieldCheck size={18} aria-hidden="true" />}>
       <div className="stack">
-        <button className="btn" disabled={!!job.busy} onClick={() => job.run("try", () => api.post("/api/ai/try"), (r) => setRows(r.rows))}>{job.busy ? "확인하는 중…" : "정말 막히는지 확인"}</button>
+        <div className="row">
+          <button className="btn" disabled={!!job.busy} onClick={() => job.run("try", () => api.post("/api/ai/try"), setNow)}>{job.busy ? "점검 중…" : "격리 점검 실행"}</button>
+          <span className="small muted">{seen ? `${seen.by} · ${clock(seen.at)}에 점검` : "점검 이력 없음"}</span>
+        </div>
+        <span className="small muted">내 계정과 격리 환경에서 같은 작업을 시도해 결과를 비교합니다. 인터넷 점검은 example.com에 연결만 하며 데이터를 전송하지 않습니다.</span>
         {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
-        {rows && <ul className="ai-lines" aria-label="격리 확인 결과">{rows.map(([what, mine, ai, lv]) => <li key={what}><span className={`tag ${LEVEL[lv]}`}>{lv === "ok" ? "예상대로" : lv === "danger" ? "문제 있음" : "확인 불가"}</span><span>{what} <span className="muted">나 {yes(mine)} · AI {yes(ai)}</span></span></li>)}</ul>}
+        {seen && <div className="ai-tries">
+          {group("격리 환경", "격리 환경", "신규 스킬을 사전 실행하는 환경입니다. 인터넷을 차단합니다.", seen.room)}
+          {group("AI 전용 홈", "AI", "AI가 작업하는 환경입니다. 인터넷과 작업 폴더는 허용합니다.", seen.home)}
+        </div>}
       </div>
     </Panel>
   );
@@ -309,7 +331,7 @@ type Skill = { id: number; name: string; host: string; files: number; fingerprin
 type PC = { host: string; at: string; level: string; level_label: string; dirs: number; items: [string, string, string][]; ticket_id: number | null; old: boolean };
 type Block = { id: string; host: string; what_label: string; name: string; fingerprint: string; why: string; at: string };
 type Day = { on: boolean; hour: number; last: string | null; tried: string | null; error: string; new: string[]; changed: string[]; danger: number; next: string | null };
-type Page = { linked: boolean; daily: Day; skills: Skill[]; checks: PC[]; blocks: Block[]; counts: Record<"pending" | "danger" | "unknown" | "blocked", number> };
+type Page = { linked: boolean; daily: Day; isolation: Isolation | null; skills: Skill[]; checks: PC[]; blocks: Block[]; counts: Record<"pending" | "danger" | "unknown" | "blocked", number> };
 
 const TABS: [string, string][] = [["now", "현황"], ["log", "기록"], ["checks", "점검 결과"], ["skills", "스킬 목록"], ["gate", "문지기 설정"], ["manual", "매뉴얼"]];
 
@@ -324,7 +346,7 @@ export function AiSafety({ tab, part }: { tab?: string; part?: string }) {
       <nav className="subtabs" aria-label="AI 보안 메뉴">
         {TABS.map(([k, label]) => <a key={k} href={`#/safe/${k}`} aria-current={k === here ? "page" : undefined} ref={k === here ? (a) => a?.scrollIntoView({ block: "nearest", inline: "center" }) : undefined}>{label}{k === "skills" && p && p.counts.pending > 0 && <span className="count" aria-label={`승인 대기 ${p.counts.pending}`}>{p.counts.pending}</span>}</a>)}
       </nav>
-      {here === "manual" ? <ManualForm /> : here === "gate" ? <><Gate /><Separation /></> : here === "log" ? <Log kind={old ? "block" : part || ""} /> : !p ? <Loading err={err} /> : here === "skills" ? <SkillList p={p} /> : here === "checks" ? <Checks p={p} /> : <Now p={p} />}
+      {here === "manual" ? <ManualForm /> : here === "gate" ? <><Gate /><Separation last={p?.isolation ?? null} /></> : here === "log" ? <Log kind={old ? "block" : part || ""} /> : !p ? <Loading err={err} /> : here === "skills" ? <SkillList p={p} /> : here === "checks" ? <Checks p={p} /> : <Now p={p} />}
     </>
   );
 }
@@ -335,23 +357,23 @@ function Now({ p }: { p: Page }) {
   const bad = p.checks.filter((c) => c.level === "danger");
   const missed = p.daily.on && !!p.daily.error;
   const cells: [string, number, string, string][] = [["승인 대기", p.counts.pending, "warn", "skills"], ["위험한 PC", p.counts.danger, "bad", "checks"],
-    ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["7일 동안 막음", p.counts.blocked, "ok", "log/block"]];
+    ["확인 불가 · 오래된 점검", p.counts.unknown, "c", "checks"], ["최근 7일 차단", p.counts.blocked, "ok", "log/block"]];
   return (
     <>
       <Halt />
       <div className="stats">{cells.map(([k, n, tone, to]) => <a className={`stat stat-${tone}${n ? "" : " zero"}`} key={k} href={`#/safe/${to}`}><small>{k}</small><b>{n}</b></a>)}</div>
       <div className="split">
-        <Panel title="지금 할 일" className={wait.length || bad.length || missed ? "glow" : ""}>
-          {!wait.length && !bad.length && !missed ? <Empty>지금 할 일이 없습니다.</Empty> : (
-            <ul className="members" aria-label="지금 할 일">
+        <Panel title="조치 필요 항목" className={wait.length || bad.length || missed ? "glow" : ""}>
+          {!wait.length && !bad.length && !missed ? <Empty>조치가 필요한 항목이 없습니다.</Empty> : (
+            <ul className="members" aria-label="조치 필요 항목">
               {missed && <li className="member"><a className="grow" href="#/safe/checks">정기 점검을 하지 못함</a><span className="tag info">확인 불가</span></li>}
               {bad.map((c) => <li className="member" key={c.host}><a className="grow" href={c.ticket_id ? `#/ticket/${c.ticket_id}` : "#/safe/checks"}>{c.host}에서 위험 발견</a><span className="tag bad">위험</span></li>)}
-              {wait.slice(0, 5).map((s) => <li className="member" key={s.id}><a className="grow" href="#/safe/skills">{s.name}</a><span className={`tag ${s.grade === "high" ? "bad" : "warn"}`}>{s.grade === "high" ? "위험" : s.changed ? "내용이 바뀜" : "승인 대기"}</span></li>)}
+              {wait.slice(0, 5).map((s) => <li className="member" key={s.id}><a className="grow" href="#/safe/skills">{s.name}</a><span className={`tag ${s.grade === "high" ? "bad" : "warn"}`}>{s.grade === "high" ? "위험" : s.changed ? "내용 변경" : "승인 대기"}</span></li>)}
               {wait.length > 5 && <li className="member"><a href="#/safe/skills">승인 대기 {wait.length - 5}개 더 보기</a></li>}
             </ul>
           )}
         </Panel>
-        <Panel title="최근에 막은 것" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length > 0 && <a className="btn small" href="#/safe/log">기록 보기</a>}>
+        <Panel title="최근 차단 내역" icon={<Ban size={18} aria-hidden="true" />} actions={p.blocks.length > 0 && <a className="btn small" href="#/safe/log">기록 보기</a>}>
           <BlockList rows={p.blocks.slice(0, 5)} />
         </Panel>
       </div>
@@ -360,9 +382,9 @@ function Now({ p }: { p: Page }) {
 }
 
 function BlockList({ rows }: { rows: Block[] }) {
-  if (!rows.length) return <Empty>막은 기록이 없습니다.</Empty>;
+  if (!rows.length) return <Empty>차단 기록이 없습니다.</Empty>;
   return (
-    <ul className="members" aria-label="막은 기록">{rows.map((b) => (
+    <ul className="members" aria-label="차단 기록">{rows.map((b) => (
       <li className="member" key={b.id}>
         <span className="holiday"><b>{b.why}</b><span className="mono small">{b.name}{b.fingerprint && ` · ${b.fingerprint}`}</span><span className="muted small">{b.host} · {clock(b.at)}</span></span>
         <span className="tag">{b.what_label}</span>
@@ -374,7 +396,7 @@ function BlockList({ rows }: { rows: Block[] }) {
 type Entry = { key: string; kind: string; at: string; who: string; pc: boolean; did: string; what: string; fingerprint: string; why: string };
 type Records = { kinds: [string, string, number][]; items: Entry[]; total: number; since: string | null };
 const KIND: Record<string, string> = { ask: "info", decide: "ok", block: "warn", stop: "bad" };
-const DID: Record<string, string> = { "거절": "bad", "승인 거둠": "bad", "다시 허용": "ok", "문지기 켬": "ok" };
+const DID: Record<string, string> = { "거절": "bad", "승인 철회": "bad", "다시 허용": "ok", "문지기 켬": "ok" };
 
 /** Requests, decisions, blocks and stops in one line of time. Every row says when, who, what and why. */
 function Log({ kind }: { kind: string }) {
@@ -393,13 +415,13 @@ function Log({ kind }: { kind: string }) {
         </nav>
         <form className="row" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()); }}>
           <label className="grow search"><Search size={16} aria-hidden="true" />
-            <input value={typed} maxLength={100} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ(""); }} placeholder="사람, PC, 스킬 이름, 까닭" aria-label="기록에서 찾기" /></label>
+            <input value={typed} maxLength={100} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ(""); }} placeholder="사람, PC, 스킬 이름, 사유" aria-label="기록에서 찾기" /></label>
           <button className="btn">찾기</button>
         </form>
         {err && <div className="callout bad" role="alert">{err}</div>}
         {!r ? !err && <Loading /> : !r.items.length ? <Empty>{q ? `‘${q}’에 맞는 기록이 없습니다.` : "남은 기록이 없습니다."}</Empty> : (
           <table className="ai-log" aria-label="AI 보안 기록">
-            <thead><tr><th scope="col">언제</th><th scope="col">누가</th><th scope="col">무엇을</th><th scope="col">왜</th></tr></thead>
+            <thead><tr><th scope="col">일시</th><th scope="col">주체</th><th scope="col">작업 내용</th><th scope="col">사유</th></tr></thead>
             <tbody>{r.items.map((x) => (
               <tr key={x.key}>
                 <td className="small">{clock(x.at)}</td>
@@ -422,7 +444,7 @@ function Daily({ d }: { d: Day }) {
   const app = useApp();
   const job = useJob();
   const set = (on: boolean, hour: number) => job.run("set", () => api.post("/api/ai/daily", { on, hour }), () => app.bump());
-  const found = [...d.new.map((n) => ["새 스킬", n]), ...d.changed.map((n) => ["바뀐 스킬", n])];
+  const found = [...d.new.map((n) => ["신규 스킬", n]), ...d.changed.map((n) => ["변경된 스킬", n])];
   return (
     <Panel title="정기 점검" icon={<CalendarClock size={18} aria-hidden="true" />} actions={
       <label className="switch"><input type="checkbox" checked={d.on} disabled={!!job.busy} aria-label="매일 자동으로 점검" onChange={(e) => set(e.target.checked, d.hour)} />{job.busy ? "점검하는 중…" : d.on ? "켜짐" : "꺼짐"}</label>}>
@@ -435,9 +457,9 @@ function Daily({ d }: { d: Day }) {
         {d.on && d.error && <div className="callout warn"><b>점검하지 못했습니다.</b> {d.error} 10분마다 다시 시도합니다.</div>}
         {d.last && <div className="row"><span>마지막 점검 {clock(d.last)}</span>
           {d.danger > 0 && <span className="tag bad">위험 {d.danger}</span>}
-          {found.length ? <><span className="tag warn">새 스킬 {d.new.length} · 바뀐 스킬 {d.changed.length}</span><a href="#/safe/skills">스킬 목록</a></> : <span className="tag">새로 생기거나 바뀐 스킬 없음</span>}</div>}
+          {found.length ? <><span className="tag warn">신규 스킬 {d.new.length} · 변경된 스킬 {d.changed.length}</span><a href="#/safe/skills">스킬 목록</a></> : <span className="tag">신규·변경 스킬 없음</span>}</div>}
         {found.length > 0 && <details><summary>찾은 스킬 {found.length}</summary><ul className="ai-lines ai-scroll">{found.map(([k, n], i) => <li key={i}><span className="tag warn">{k}</span><span>{n}</span></li>)}</ul></details>}
-        <span className="small muted">켜 두면 결과를 저장하고, 새 스킬과 바뀐 스킬을 승인 대기에 올립니다. PIOC가 꺼져 있던 시간의 점검은 다시 켰을 때 합니다.</span>
+        <span className="small muted">켜 두면 결과를 저장하고, 신규 스킬과 변경된 스킬을 승인 대기에 올립니다. PIOC가 꺼져 있던 시간의 점검은 다시 켰을 때 합니다.</span>
       </div>
     </Panel>
   );
@@ -463,13 +485,13 @@ function Checks({ p }: { p: Page }) {
 }
 
 function Seen({ room }: { room: Room }) {
-  if (!room) return <div className="callout warn small">작업방에서 돌려 보지 않았습니다.</div>;
+  if (!room) return <div className="callout warn small">격리 환경에서 실행한 결과가 없습니다.</div>;
   return (
     <div className="ai-room">
-      <b><FlaskConical size={15} aria-hidden="true" /> 작업방에서 본 것</b>
+      <b><FlaskConical size={15} aria-hidden="true" /> 격리 환경 실행 결과</b>
       {room.runs.map((r) => (
         <div key={r.name}><span className="mono small">{r.name}</span>
-          <ul>{r.seen.map((x, i) => <li key={i} className={HOT.test(x) ? "hot" : ""}>{x}</li>)}{!r.seen.length && <li>눈에 띄는 행동 없음</li>}</ul></div>
+          <ul>{r.seen.map((x, i) => <li key={i} className={HOT.test(x) ? "hot" : ""}>{x}</li>)}{!r.seen.length && <li>특이 행위 없음</li>}</ul></div>
       ))}
       <details><summary>확인 불가 {room.unseen.length}</summary><ul>{room.unseen.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
     </div>
@@ -479,8 +501,8 @@ function Seen({ room }: { room: Room }) {
 function Facts({ s }: { s: Skill }) {
   return (
     <>
-      <div className="row"><b className="ai-name">{s.name}</b>{s.changed && <span className="tag warn">승인한 뒤 내용이 바뀜</span>}<span className="muted small mono">{s.fingerprint} · 파일 {s.files}개 · {s.host}{s.source && ` · ${s.source}`}</span></div>
-      <div className="row small">{s.risks.length ? s.risks.map(([lv, t]) => <span key={t} className={`tag ${LEVEL[lv]}`}>{t}</span>) : <span className="muted">글에서 찾은 위험 없음. 안전하다는 뜻은 아닙니다.</span>}</div>
+      <div className="row"><b className="ai-name">{s.name}</b>{s.changed && <span className="tag warn">승인 후 내용 변경</span>}<span className="muted small mono">{s.fingerprint} · 파일 {s.files}개 · {s.host}{s.source && ` · ${s.source}`}</span></div>
+      <div className="row small">{s.risks.length ? s.risks.map(([lv, t]) => <span key={t} className={`tag ${LEVEL[lv]}`}>{t}</span>) : <span className="muted">내용 검사에서 위험 미발견. 안전하다는 뜻은 아닙니다.</span>}</div>
     </>
   );
 }
@@ -492,7 +514,7 @@ function useDecide() {
     setBusy(true);
     try {
       await api.post(`/api/ai/skills/${s.id}`, { status, reason });
-      app.toast({ approved: "승인했습니다. 지금부터 실행할 수 있습니다.", rejected: "거절했습니다.", revoked: "승인을 거뒀습니다. 지금부터 막힙니다." }[status]!);
+      app.toast({ approved: "승인했습니다. 지금부터 실행할 수 있습니다.", rejected: "거절했습니다.", revoked: "승인을 철회했습니다. 지금부터 차단됩니다." }[status]!);
       app.bump();
     } catch (e) {
       app.toast((e as Error).message, "bad");
@@ -504,7 +526,7 @@ function useDecide() {
 }
 
 function Why({ value, set }: { value: string; set: (v: string) => void }): ReactNode {
-  return <label className="field">결정한 까닭<input value={value} maxLength={300} onChange={(e) => set(e.target.value)} placeholder="무엇을 읽고 확인했는지 (5자 이상)" /></label>;
+  return <label className="field">결정 사유<input value={value} maxLength={300} onChange={(e) => set(e.target.value)} placeholder="무엇을 읽고 확인했는지 (5자 이상)" /></label>;
 }
 
 type File = { name: string; size: number; text: string | null; why: string; marks: [number, string, string][] };
@@ -517,7 +539,7 @@ function Content({ s }: { s: Skill }) {
   const [all, setAll] = useState(false);
   const [at, setAt] = useState(0);
   const job = useJob();
-  const label = s.changed && s.status === "pending" ? "바뀐 줄 보기" : "내용 보기";
+  const label = s.changed && s.status === "pending" ? "변경된 줄 보기" : "내용 보기";
   if (!c)
     return <div className="stack"><div><button className="btn" disabled={!!job.busy} onClick={() => job.run("read", () => api.get(`/api/ai/skills/${s.id}/content`), (x: Inside) => { setC(x); setAll(!x.changes); })}><FileText size={16} aria-hidden="true" />{job.busy ? "읽는 중…" : label}</button></div>
       {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}</div>;
@@ -525,7 +547,7 @@ function Content({ s }: { s: Skill }) {
   return (
     <div className="ai-content">
       <div className="row between">
-        {c.changes ? <div className="row"><button className="btn small" aria-pressed={!all} onClick={() => setAll(false)}>바뀐 줄</button><button className="btn small" aria-pressed={all} onClick={() => setAll(true)}>전체 내용</button></div> : <b>내용</b>}
+        {c.changes ? <div className="row"><button className="btn small" aria-pressed={!all} onClick={() => setAll(false)}>변경된 줄</button><button className="btn small" aria-pressed={all} onClick={() => setAll(true)}>전체 내용</button></div> : <b>내용</b>}
         <button className="btn small ghost" onClick={() => setC(null)}>닫기</button>
       </div>
       {c.base && !c.base.kept && <div className="callout warn small">승인할 때의 내용을 보관하지 않아 비교할 수 없습니다. 전체를 읽어 주세요.</div>}
@@ -536,7 +558,7 @@ function Content({ s }: { s: Skill }) {
           {c.changes.map((x) => (
             <div className="ai-file" key={x.name}>
               <div className="row"><b className="mono">{x.name}</b><span className={`tag ${x.state === "removed" ? "" : "warn"}`}>{{ changed: "바뀜", added: "새 파일", removed: "지워짐" }[x.state]}</span></div>
-              {x.why ? <span className="small muted">{x.why}</span> : <div className="ai-code" tabIndex={0} role="region" aria-label={`${x.name}에서 바뀐 줄`}>{x.lines.map(([op, a, b, t], i) => <div key={i} className={op === "+" ? "add" : op === "-" ? "del" : ""}><i>{b ?? a}</i><em>{op}</em><span>{t || " "}</span></div>)}</div>}
+              {x.why ? <span className="small muted">{x.why}</span> : <div className="ai-code" tabIndex={0} role="region" aria-label={`${x.name}에서 변경된 줄`}>{x.lines.map(([op, a, b, t], i) => <div key={i} className={op === "+" ? "add" : op === "-" ? "del" : ""}><i>{b ?? a}</i><em>{op}</em><span>{t || " "}</span></div>)}</div>}
               {x.cut && <span className="small">너무 길어 뒤는 보여 주지 않았습니다. 전체 내용에서 확인하세요.</span>}
             </div>
           ))}
@@ -545,7 +567,7 @@ function Content({ s }: { s: Skill }) {
         <>
           {c.files.some((x) => x.text === null) && <div className="callout warn small">여기서 글로 볼 수 없는 파일이 {c.files.filter((x) => x.text === null).length}개 있습니다.</div>}
           <label className="field">파일 {c.files.length}개
-            <select value={at} onChange={(e) => setAt(Number(e.target.value))}>{c.files.map((x, i) => <option key={x.name} value={i}>{x.name}{x.marks.length ? ` · 볼 곳 ${x.marks.length}` : ""}{x.text === null ? ` · ${x.why}` : ""}</option>)}</select></label>
+            <select value={at} onChange={(e) => setAt(Number(e.target.value))}>{c.files.map((x, i) => <option key={x.name} value={i}>{x.name}{x.marks.length ? ` · 주의 항목 ${x.marks.length}` : ""}{x.text === null ? ` · ${x.why}` : ""}</option>)}</select></label>
           {f.marks.length > 0 && <ul className="ai-lines">{f.marks.map(([n, lv, t], i) => <li key={i}><span className={`tag ${LEVEL[lv]}`}>{n}번째 줄</span><span>{t}</span></li>)}</ul>}
           {f.text === null ? <div className="callout warn small">{f.why}. 확인하지 못했습니다.</div> : (
             <div className="ai-code" tabIndex={0} role="region" aria-label={`${f.name} 내용`}>{f.text.split("\n").map((t, i) => <div key={i} className={f.marks.some(([n]) => n === i + 1) ? "hit" : ""}><i>{i + 1}</i><span>{t || " "}</span></div>)}</div>
@@ -556,16 +578,16 @@ function Content({ s }: { s: Skill }) {
   );
 }
 
-const GRADE = { high: ["위험", "bad", "하나씩 읽고 결정하세요."], mid: ["살펴볼 것", "warn", "볼 곳이 있거나 승인한 뒤 내용이 바뀌었습니다."], low: ["찾은 위험 없음", "", "안전하다는 뜻은 아닙니다."] } as const;
+const GRADE = { high: ["위험", "bad", "개별 검토 후 결정하세요."], mid: ["검토 필요", "warn", "주의 항목이 있거나 승인 후 내용이 변경되었습니다."], low: ["위험 미발견", "", "안전하다는 뜻은 아닙니다."] } as const;
 const HOT = /^(미끼|지움|연결|바꿈|인터넷 주소)/;      // what the closed room saw
 
 /** Why a request stands where it does: the worst first. */
 function Reasons({ s }: { s: Skill }) {
   const hot = s.room?.runs.flatMap((r) => r.seen).filter((t) => HOT.test(t)).length || 0;
   return <>
-    {hot > 0 && <span className="tag bad">작업방에서 위험한 행동 {hot}</span>}
+    {hot > 0 && <span className="tag bad">격리 환경에서 위험 행위 {hot}</span>}
     {s.risks.map(([lv, t]) => <span key={t} className={`tag ${LEVEL[lv]}`}>{t}</span>)}
-    {s.changed && <span className="tag warn">내용이 바뀜</span>}
+    {s.changed && <span className="tag warn">내용 변경</span>}
   </>;
 }
 
@@ -616,7 +638,7 @@ function Waiting({ skills }: { skills: Skill[] }) {
         {chosen.length > 0 && (
           <form className="panel glow ai-many" aria-label="한 번에 승인" onSubmit={(e) => { e.preventDefault(); job.run("many", () => api.post("/api/ai/approve", { ids: chosen, reason }), () => { app.toast(`${chosen.length}개를 승인했습니다.`); setPicked([]); setReason(""); app.bump(); }); }}>
             <b>{chosen.length}개 고름</b>
-            <input className="grow" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="모두에 남길 까닭 (5자 이상)" aria-label="모두에 남길 까닭" />
+            <input className="grow" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="공통 승인 사유 (5자 이상)" aria-label="공통 승인 사유" />
             <button className="btn primary" disabled={!!job.busy || reason.trim().length < 5}><Check size={16} aria-hidden="true" />{job.busy ? "승인하는 중…" : "한 번에 승인"}</button>
             {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
           </form>
@@ -638,7 +660,7 @@ function Pending({ s }: { s: Skill }) {
       <Content s={s} />
       <Seen room={s.room} />
       <div><button className="btn" disabled={!!job.busy} onClick={() => job.run("room", () => api.post(`/api/ai/skills/${s.id}/room`), () => app.bump())}>
-        <FlaskConical size={16} aria-hidden="true" />{job.busy ? "작업방에서 돌리는 중…" : s.room ? "다시 돌려 보기" : "작업방에서 돌려 보기"}</button></div>
+        <FlaskConical size={16} aria-hidden="true" />{job.busy ? "격리 환경에서 실행 중…" : s.room ? "다시 실행" : "격리 환경에서 실행"}</button></div>
       {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
       <Why value={reason} set={setReason} />
       <div className="row">
@@ -675,8 +697,8 @@ function Decided({ s }: { s: Skill }) {
       {s.room && <Seen room={s.room} />}
       {open ? (
         <><Why value={reason} set={setReason} />
-          <div className="row"><button className="btn primary" disabled={busy || reason.trim().length < 5} onClick={() => decide(s, next, reason)}>{next === "revoked" ? "승인 거두기" : "승인"}</button><button className="btn ghost" onClick={() => setOpen(false)}>취소</button></div></>
-      ) : <div><button className="btn small" onClick={() => setOpen(true)}>{next === "revoked" ? "승인 거두기" : "다시 승인"}</button></div>}
+          <div className="row"><button className="btn primary" disabled={busy || reason.trim().length < 5} onClick={() => decide(s, next, reason)}>{next === "revoked" ? "승인 철회" : "승인"}</button><button className="btn ghost" onClick={() => setOpen(false)}>취소</button></div></>
+      ) : <div><button className="btn small" onClick={() => setOpen(true)}>{next === "revoked" ? "승인 철회" : "다시 승인"}</button></div>}
     </article>
   );
 }

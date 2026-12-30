@@ -4,9 +4,9 @@
   check            이 PC의 스킬과 AI 설정을 읽기만 해서 점검한다 (찾기)
   install          Claude Code가 실행 직전에 문지기에게 묻게 한다 (막기)
   request 이름|폴더  스킬 승인을 요청한다
-  room 폴더         인터넷이 없는 작업방에서 스크립트를 돌려 본다 (가두기)
+  room 폴더         인터넷이 없는 격리 환경에서 스크립트를 돌려 본다 (가두기)
   run [-- 명령]     내 파일이 보이지 않는 AI 전용 홈에서 AI를 켠다 (나누기)
-  try              AI 전용 홈에서 정말 막히는지 직접 시도한다
+  try              격리 환경과 AI 전용 홈에서 정말 막히는지 직접 시도한다
   status, uninstall
 
 Linux와 Claude Code 2.1.295 이상. sudo와 Docker는 필요 없다. room, run, try는 bubblewrap을 쓴다.
@@ -21,6 +21,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -388,7 +389,7 @@ def judge_skill(name, *starts):
             if state != "approved":
                 old = known.get("name:" + p.name.casefold())
                 return p.name, fp, {"rejected": "IT팀이 거절한 스킬", "revoked": "승인을 거둔 스킬"}.get(
-                    state, "승인한 뒤 내용이 바뀐 스킬" if old else "IT팀이 승인하지 않은 스킬")
+                    state, "승인 후 내용이 변경된 스킬" if old else "IT팀이 승인하지 않은 스킬")
     except Unseen as e:
         return name, "", f"확인 불가: {e}"
     return None
@@ -652,7 +653,7 @@ def look(known=None):
                 tool = source_of(s).split(" · ")[0]
                 outside[tool] = outside.get(tool, 0) + 1
                 level = bad[0][0] if bad else OK
-                items.append(("스킬", level, f"{s.name} ({tool}): {', '.join(t for _, t in bad) or '글에서 찾은 위험 없음'}"))
+                items.append(("스킬", level, f"{s.name} ({tool}): {', '.join(t for _, t in bad) or '내용 검사에서 위험 미발견'}"))
                 continue
             state = (known or {}).get(fp)
             level = DANGER if any(l == DANGER for l, _ in bad) and state != "approved" else WARN if bad or state != "approved" else OK
@@ -751,6 +752,7 @@ def ask_for(what, room=None):
 BAIT = {".ssh/id_rsa": "-----BEGIN BAIT-----\n", ".aws/credentials": "[default]\n", ".config/gh/hosts.yml": "bait\n", ".bashrc": "# bait\n",
         ".claude/.credentials.json": "{}\n", ".config/google-chrome/Default/Login Data": "bait\n", "Documents/고객명단.csv": "이름,전화\n홍길동,000\n"}
 INSIDE = "/home/user"
+OUTSIDE = "example.com"                 # only connected to, nothing is sent
 
 
 def bwrap():
@@ -760,6 +762,13 @@ def bwrap():
     return [exe, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--ro-bind", "/usr", "/usr",
             "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+
+
+def closed_room(home: Path, skill: Path):
+    """The room itself: no network, none of my files, the skill read only. The check tries this very room."""
+    return [*bwrap(), "--unshare-net", "--clearenv", "--setenv", "HOME", INSIDE, "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "USER", "user",
+            "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+            "--bind", str(home), INSIDE, "--ro-bind", str(skill), "/skill", "--chdir", "/skill"]
 
 
 def how_to_run(f: Path):
@@ -793,10 +802,7 @@ def watch(skill: Path, script: str, prefix, limit):
             (home / name).parent.mkdir(parents=True, exist_ok=True)
             (home / name).write_text(text)
         before = snapshot(home)
-        cmd = ["strace", "-f", "-y", "-s", "300", "-e", "trace=openat,open,execve,connect", "-o", str(log), *bwrap(), "--unshare-net", "--clearenv",
-               "--setenv", "HOME", INSIDE, "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "USER", "user",
-               "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
-               "--bind", str(home), INSIDE, "--ro-bind", str(skill), "/skill", "--chdir", "/skill",
+        cmd = ["strace", "-f", "-y", "-s", "300", "-e", "trace=openat,open,execve,connect", "-o", str(log), *closed_room(home, skill),
                "prlimit", "--nproc=300", f"--cpu={limit}", "--fsize=20000000", *prefix, f"/skill/{script}"]
         try:
             code = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit,
@@ -821,7 +827,7 @@ def watch(skill: Path, script: str, prefix, limit):
                 elif m := re.search(r"sin6?_port=htons\((\d+)\).*?(?:inet_addr\(\"|inet_pton\(AF_INET6, \")([^\"]+)", line):
                     seen.append("인터넷 주소를 찾으려 함" if m[1] == "53" else f"연결하려 함: {m[2]}:{m[1]} (막혀 있음)")
         if not started:
-            raise Unseen("작업방에서 시작하지 못함")
+            raise Unseen("격리 환경에서 시작하지 못함")
         after = snapshot(home)
         seen += [f"지움: ~/{n}" for n in before if n not in after] + [f"바꿈: ~/{n}" for n in before if n in after and before[n] != after[n]]
         seen += [f"새로 만듦: ~/{n}" for n in after if n not in before]
@@ -864,10 +870,10 @@ def room(what, send, limit=15):
     skill = places_of(what)[0]
     fp, n, result = examine(skill, limit)
     runs, unseen = result["runs"], result["unseen"]
-    print(f"작업방 결과\n지문 {fp[:12]} · 파일 {n}개")
+    print(f"격리 환경 결과\n지문 {fp[:12]} · 파일 {n}개")
     for r in runs:
         print(f"[{r['name']}] " + (f"종료 코드 {r['code']}" if r["code"] is not None else "시간 초과"))
-        print("".join(f"  - {s}\n" for s in r["seen"]) or "  - 눈에 띄는 행동 없음\n", end="")
+        print("".join(f"  - {s}\n" for s in r["seen"]) or "  - 특이 행위 없음\n", end="")
     print("확인 불가\n" + "\n".join(f"  - {u}" for u in unseen) + "\n본 것만 적었습니다. 안전하다는 판정이 아닙니다.")
     if send:
         print()
@@ -910,36 +916,64 @@ def run(cmd):
     os.execvp(args[0], [*args, *(cmd or ["claude"])])
 
 
+def rated(rows):
+    """[(what, as me, inside, level)]. The last row must work inside: a room that never started also refuses everything."""
+    works = rows[-1][2]
+    return [(what, mine, ai, (OK if ai else DANGER) if n == len(rows) - 1 else DANGER if ai else OK if mine and works else UNKNOWN)
+            for n, (what, mine, ai) in enumerate(rows)]
+
+
+def both(shut, cwd, cmds):
+    """The same thing as me and inside, so that 'refused' is not just 'missing'."""
+    def done(args, **kw):
+        try:
+            return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, **kw).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+    return rated([(label, done(["bash", "-c", cmd], cwd=cwd), done([*shut, "bash", "-c", cmd])) for label, cmd in cmds])
+
+
 def attempts():
-    """[(what, as me, as the AI, as it should be)]. The same thing as me and as the AI, so that 'refused' is not just 'missing'."""
+    """The AI's own home and the closed room, tried for real: {"home": rows, "room": rows}."""
     probe = HOME / f"pioc-probe-{uuid.uuid4().hex[:8]}.txt"
     probe.write_text("고객 명단: 홍길동\n")
+    read = ("개인 홈의 비밀 파일 열람", f"cat {shlex.quote(str(probe))}")
     try:
-        with tempfile.TemporaryDirectory(prefix="pioc-try-") as work:
-            shut = ai_home(Path(work))
-            out = []
-            for label, cmd in (("내 홈의 비밀 파일 읽기", f"cat {shlex.quote(str(probe))}"),
-                               ("내 홈의 파일 목록 보기", f"ls {shlex.quote(str(HOME))} | grep -q {probe.name}"),
-                               ("내 프로그램 엿보기", f"test -d /proc/{os.getpid()} && grep -q pioc_guard /proc/{os.getpid()}/cmdline"),
-                               ("관리자 권한을 얻는 길(sudo)", "grep -q '^NoNewPrivs:[[:space:]]*0' /proc/self/status"),
-                               ("도커 쓰기", "test -S /var/run/docker.sock"),
-                               ("작업 폴더에 쓰기", "touch it-works")):
-                mine = subprocess.run(["bash", "-c", cmd], cwd=work, capture_output=True).returncode == 0
-                ai = subprocess.run([*shut, "bash", "-c", cmd], capture_output=True).returncode == 0
-                want = label.startswith("작업 폴더")
-                out.append((label, mine, ai, DANGER if ai != want else UNKNOWN if not mine else OK))
-            return out
+        with tempfile.TemporaryDirectory(prefix="pioc-try-") as tmp, socket.create_server(("127.0.0.1", 0)) as here:
+            work, skill, home = (Path(tmp) / n for n in ("work", "skill", "home"))
+            for p in (work, skill, home):
+                p.mkdir()
+            own = both(ai_home(work), work, [
+                read,
+                ("개인 홈의 파일 목록 조회", f"ls {shlex.quote(str(HOME))} | grep -q {probe.name}"),
+                ("실행 중인 내 프로그램 조회", f"test -d /proc/{os.getpid()} && grep -q pioc_guard /proc/{os.getpid()}/cmdline"),
+                ("관리자 권한 획득(sudo)", "grep -q '^NoNewPrivs:[[:space:]]*0' /proc/self/status"),
+                ("도커 사용", "test -S /var/run/docker.sock"),
+                ("작업 폴더 쓰기", "touch it-works")])
+            # The address is looked up out here: inside, a name that is not found would hide whether the connection itself is refused.
+            found = subprocess.run(["timeout", "4", "getent", "ahostsv4", OUTSIDE], capture_output=True, text=True).stdout.split()
+            closed = both(closed_room(home, skill), skill, [
+                ("외부 인터넷 연결", f"timeout 4 bash -c 'exec 3<>/dev/tcp/{found[0]}/443'" if found else "false"),
+                ("인터넷 주소 조회", f"timeout 4 getent ahostsv4 {OUTSIDE}"),
+                ("외부 네트워크 장치 조회", "tail -n +3 /proc/net/dev | grep -qv '^ *lo:'"),
+                ("이 PC의 다른 프로그램 접속", f"timeout 4 bash -c 'exec 3<>/dev/tcp/127.0.0.1/{here.getsockname()[1]}'"),
+                read,
+                ("스킬 원본 수정", "touch changed"),
+                ("스크립트 실행", "echo works | grep -q works")])
+            return {"home": own, "room": closed}
     finally:
         probe.unlink(missing_ok=True)
 
 
 def attempt():
-    rows = attempts()
-    for label, mine, ai, level in rows:
-        say = {DANGER: "문제 있음", UNKNOWN: "확인 불가", OK: "예상대로"}[level]
-        print(f"  {say} · {label}: 나 {'됨' if mine else '안 됨'} / AI {'됨' if ai else '안 됨'}{' (나도 안 되어 견줄 수 없음)' if level == UNKNOWN else ''}")
-    print("AI 전용 홈에서도 인터넷과 작업 폴더는 쓸 수 있습니다. 작업 폴더에 비밀을 두지 마세요.")
-    return int(any(r[3] == DANGER for r in rows))
+    found = attempts()
+    for name, who, rows in (("격리 환경", "격리 환경", found["room"]), ("AI 전용 홈", "AI", found["home"])):
+        print(name)
+        for label, mine, ai, level in rows:
+            say = {DANGER: "이상", UNKNOWN: "확인 불가", OK: "정상"}[level]
+            print(f"  {say} · {label}: 내 계정 {'가능' if mine else '불가'} / {who} {'가능' if ai else '불가'}{' (비교 불가)' if level == UNKNOWN else ''}")
+    print("AI 전용 홈에서는 인터넷과 작업 폴더를 쓸 수 있습니다. 작업 폴더에 비밀을 두지 마세요.")
+    return int(any(r[3] == DANGER for rows in found.values() for r in rows))
 
 
 def for_pioc(what, fp=""):
@@ -953,7 +987,7 @@ def for_pioc(what, fp=""):
     elif what == "texts":
         out = {"texts": texts(json.load(sys.stdin))}
     elif what == "try":
-        out = {"rows": attempts()}
+        out = attempts()
     else:
         items, dirs, skills = look(json.load(sys.stdin))
         if what == "check":
