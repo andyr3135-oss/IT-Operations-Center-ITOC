@@ -213,8 +213,21 @@ def look(theme, out):
         shoot(pg, "preview", 1280)
         gate.get_by_role("button", name="문지기 켜기").click()
         expect(gate).to_contain_text("켜짐", timeout=20000)
+        expect(gate.get_by_role("button", name="새 버전 적용")).to_have_count(0)
         assert "pioc_guard" in (home / ".claude/settings.json").read_text()
         shoot(pg, "buttons", 1280)
+        program = next(home.rglob("pioc_guard.py"))           # an update of PIOC leaves the old program standing
+        new = program.read_bytes()
+        program.write_text("# old\n")
+        pg.reload()
+        expect(gate).to_contain_text("이전 버전입니다", timeout=20000)
+        for w, h in SIZES:
+            pg.set_viewport_size({"width": w, "height": h})
+            shoot(pg, "gate-old", w)
+        pg.set_viewport_size({"width": 1280, "height": 800})
+        gate.get_by_role("button", name="새 버전 적용").click()
+        expect(gate.get_by_role("button", name="새 버전 적용")).to_have_count(0, timeout=20000)
+        assert program.read_bytes() == new
         gate.get_by_role("button", name="끄기").click()
         gate.get_by_role("button", name="문지기 끄기").click()
         expect(gate).to_contain_text("꺼짐", timeout=20000)

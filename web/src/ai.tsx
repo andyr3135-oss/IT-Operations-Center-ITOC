@@ -110,13 +110,15 @@ function Preview({ r }: { r: Look }) {
 function Gate() {
   const app = useApp();
   const [on, setOn] = useState<boolean | null>(null);
+  const [old, setOld] = useState(false);
   const [sure, setSure] = useState(false);
   const [pre, setPre] = useState<Look | null>(null);
   const job = useJob();
   const { run } = job;
-  useEffect(() => { run("see", () => api.get("/api/ai/gate"), (r) => setOn(r.installed)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { run("see", () => api.get("/api/ai/gate"), (r) => { setOn(r.installed); setOld(r.old); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (to: boolean) => { setSure(false); run("set", () => api.post("/api/ai/gate", { on: to }), (r) => {
     setOn(r.installed);
+    setOld(r.old);
     app.toast(to ? "문지기를 켰습니다. 열어 둔 Claude Code는 닫고 새로 여세요." : "문지기를 껐습니다.");
     app.bump();
   }); };
@@ -126,6 +128,7 @@ function Gate() {
         <span className="row"><DoorClosed size={20} aria-hidden="true" /><b>이 PC의 문지기</b><span className={`tag ${on ? "ok" : on === false ? "warn" : ""}`}>{on ? "켜짐" : on === false ? "꺼짐" : job.bad ? "확인 불가" : "확인 중"}</span></span>
         {!sure && <button className={`btn ${on ? "" : "primary"}`} disabled={on === null || !!job.busy} onClick={() => (on ? setSure(true) : run("look", () => api.post("/api/ai/look"), (x) => { setPre(x); setSure(true); }))}>{job.busy === "look" ? "막힐 것을 찾는 중…" : job.busy === "set" ? "바꾸는 중…" : on ? "끄기" : "켜기"}</button>}
       </div>
+      {on && old && !sure && <div className="callout warn row between"><span>문지기가 이전 버전입니다. 새 버전을 적용해야 보강한 차단 기준이 동작합니다.</span><button className="btn small primary" disabled={!!job.busy} onClick={() => set(true)}>새 버전 적용</button></div>}
       {sure && !on && pre && <Preview r={pre} />}
       {sure && (
         <div className="callout warn row between">

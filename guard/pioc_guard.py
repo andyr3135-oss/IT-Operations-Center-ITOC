@@ -130,15 +130,36 @@ def risks(skill: Path) -> list[tuple[str, str]]:
     return sorted(((v, k) for k, v in found.items()), key=lambda x: (x[0] != DANGER, x[1]))
 
 
-def said_name(md: Path) -> str:
-    """`name:` in the front matter; Claude Code accepts it as well as the folder name."""
+def front(md: Path) -> str:
     try:
-        head = md.open(encoding="utf-8", errors="replace").read(4000)
+        head = md.open(encoding="utf-8-sig", errors="replace").read(65536)
     except OSError:
         return ""
-    m = re.match(r"---\s*\n(.*?)\n---", head, re.S)
-    n = m and re.search(r"(?m)^name:\s*[\"']?([^\"'\n#]+)", m[1])
+    m = re.match(r"---[ \t]*\r?\n(.*?)\n---", head, re.S)
+    return m[1] if m else ""
+
+
+def said(md: Path, key: str) -> str:
+    n = re.search(rf"(?m)^[\"']?{key}[\"']?[ \t]*:[ \t]*[\"']?([^\"'\r\n#]+)", front(md))
     return n[1].strip() if n else ""
+
+
+def said_name(md: Path) -> str:
+    """`name:` in the front matter; Claude Code accepts it as well as the folder name."""
+    return said(md, "name")
+
+
+def said_skills(md: Path) -> list[str]:
+    """`skills:` of a subagent. Claude Code puts their text in at the start and never calls the Skill tool for it."""
+    head = front(md)
+    m = re.search(r"(?m)^[\"']?skills[\"']?[ \t]*:[ \t]*(.*)((?:\r?\n[ \t]*(?:-[ \t]+.*|#.*)?(?=\r?\n|$))*)", head)
+    if not m:
+        return []
+    found = [w.strip(" \t\r\"'") for w in re.split(r"[,\n]", re.sub(r"(?m)#.*$", "", m[1]).strip(" \t\r[]") + "\n" + re.sub(r"(?m)^[ \t]*-[ \t]+|#.*$", "", m[2]))]
+    found = [w for w in found if w]
+    if not found and m[1].strip(" \t\r[]"):
+        raise Unseen("서브에이전트가 불러올 스킬을 읽지 못함")
+    return found
 
 
 def upward(start):
@@ -316,7 +337,190 @@ def report(block):
 # -- the gate ----------------------------------------------------------------
 REBUILD = {"node_modules", "dist", "build", "target", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".cache", "coverage", ".next"}
 SHELLS = re.compile(rf"^(?:{SHELL})$")
-SKIP = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "then", "do", "else", "!", "{"}
+RUNNERS = {"uv", "bun", "deno", "tsx", "ts-node", "pwsh", "php", "lua", "source", "."}
+WORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{"}
+# Programs that start another one, with their short options that take a value.
+WRAPS = {"sudo": "ughpCTUrtRD", "doas": "uC", "env": "uC", "nice": "n", "ionice": "cnp", "timeout": "sk", "xargs": "IndaLPsE", "stdbuf": "ioe", "exec": "a", "time": "fo",
+         "nohup": "", "command": "", "builtin": "", "setsid": "", "busybox": ""}
+READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "ls", "stat", "file", "diff", "cmp", "wc", "jq", "sha256sum", "md5sum", "echo", "printf", "test", "[", "[[",
+           "cd", "pushd", "du", "tree", "realpath", "readlink", "basename", "dirname", "git", "for", "sort", "cut", "awk"}
+FETCHED, HIDDEN, WIPE = "인터넷에서 받은 것을 곧바로 실행하는 명령", "내용을 숨긴 것을 풀어 곧바로 실행하는 명령", "폴더째 지우는 명령"
+DIRECT = re.compile(rf"(?:\beval\s+[\"']?|(?:^|[;&|(\s])(?:source|\.)\s+|\b(?:{SHELL})\s+(?:-\w+\s+)*[\"']?)(?:\$\(|`|<\()\s*(?:curl|wget)\b"
+                    r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n|]*\|\s*(?:iex|Invoke-Expression)\b", re.I)
+
+
+def unwrap(part):
+    """(assignments in front, the command itself) without sudo, env, timeout and the like."""
+    env = {}
+    while part:
+        m, prog = re.match(r"^(\w+)=(.*)$", part[0], re.S), os.path.basename(part[0])
+        if part[0] in WORDS or m:
+            env |= {m[1]: m[2]} if m else {}
+            part = part[1:]
+        elif prog in WRAPS:
+            rest = part[1:]
+            if prog == "command" and rest[:1] in (["-v"], ["-V"]):
+                return env, []
+            while rest and rest[0].startswith("-") and rest[0] != "-":
+                o, rest = rest[0], rest[1:]
+                if o == "--":
+                    break
+                if len(o) == 2 and o[1] in WRAPS[prog]:
+                    rest = rest[1:]
+            part = rest[1:] if prog == "timeout" else rest
+        else:
+            break
+    return env, part
+
+
+def nested(cmd):
+    """The commands inside $(...), `...` and <(...), but not between single quotes."""
+    out, i, quote = [], 0, ""
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if c in "'\"" and quote in ("", c):
+            quote = "" if quote else c
+        elif quote != "'" and (cmd.startswith("$(", i) and not cmd.startswith("$((", i) or not quote and cmd[i:i + 2] in ("<(", ">(")):
+            depth, j = 1, i + 2
+            while j < len(cmd) and depth:
+                depth += (cmd[j] == "(") - (cmd[j] == ")")
+                j += 1
+            out.append(cmd[i + 2:j - 1])
+            i = j
+            continue
+        elif quote != "'" and c == "`" and (j := cmd.find("`", i + 1)) > 0:
+            out.append(cmd[i + 1:j])
+            i = j
+        i += 1
+    return out
+
+
+def split(cmd):
+    """[(comes from a pipe, words)] of one line of shell. ValueError when it cannot be read."""
+    lex = shlex.shlex(cmd.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    parts, part, piped = [], [], False
+    for w in [*lex, ";"]:
+        if w and set(w) <= set("();<>|&") and not set(w) & set("<>"):
+            if part:
+                parts.append((piped, part))
+                piped = False
+            piped = w in ("|", "|&") or piped and set(w) <= {"("}
+            part = []
+        else:
+            part.append(w)
+    return parts
+
+
+def from_stdin(prog, args):
+    """An interpreter that takes its program from what is piped in."""
+    if not SHELLS.match(prog):
+        return False
+    flags = [a for a in args if a.startswith("-")]
+    if "-" in args or "-s" in flags:
+        return True
+    given = "c" if re.search(r"sh$", prog) else "cmepE"
+    return not any(not a.startswith("-") for a in args) and not any(set(a[1:]) & set(given) for a in flags if not a.startswith("--"))
+
+
+def steps(cmd, cwd, known=None, depth=0):
+    """Every single command that would run, also inside other shells: {prog, args, env, cwd, into, outof, pipe, code}."""
+    if depth > 4:
+        return
+    lines, plain_, i = cmd.split("\n"), [], 0
+    inside = []                                   # here-documents that are a program, not a text
+    while i < len(lines):
+        line = lines[i]
+        plain_.append(line)
+        i += 1
+        for m in re.finditer(r"(?<!<)<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1", line):
+            end = next((n for n in range(i, len(lines)) if lines[n].strip() == m[2]), None)
+            if end is None:
+                continue
+            body, i = "\n".join(lines[i:end]), end + 1
+            plain_[-1] = plain_[-1].replace(m[0], " ", 1)
+            try:
+                runs = [prog for _, w in split(plain_[-1]) for w in [unwrap(w)[1]] if w for prog in [os.path.basename(w[0])] if from_stdin(prog, [a for a in w[1:] if not set(a) <= set("<>&12")])]
+            except ValueError:
+                runs = []
+            if runs:
+                inside.append((runs[0], body, bool(m[1])))
+            elif not m[1]:
+                inside += [("sh", x, True) for x in nested(body)]
+    cmd = re.sub(r"(?m)^\s*#.*$", "", "\n".join(plain_))
+    parts = split(cmd)
+    if known is None:
+        known, twice = {}, {}
+        for name, value in re.findall(r"(?:^|[\s;&|(])(\w+)=(\"?\$\(mktemp\b[^)]*\)\"?|\"[^\"]*\"|'[^']*'|[^\s;&|()]*)", cmd):
+            twice[name] = twice.get(name, 0) + 1
+            known[name] = "/tmp/pioc-mktemp" if "$(mktemp" in value else value.strip("\"'")
+        # A name set twice could be either, so it stays unknown.
+        known = {k: v for k, v in known.items() if twice[k] == 1 and "$(" not in v and "`" not in v}
+        known.setdefault("HOME", str(HOME))
+
+    def full(w):
+        for _ in range(3):
+            w = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: known.get(m[1] or m[2], m[0]), w)
+        return w
+    for prog, body, exact in inside:
+        yield from deeper(prog, body if exact else full(body), cwd, known, depth)
+    for text in nested(cmd):
+        yield from steps(text, cwd, known, depth + 1)
+    pipe = []
+    for piped, words in parts:
+        env, words = unwrap(words)
+        pipe = pipe if piped else []
+        words = [full(w) for w in words]
+        args, into, outof, k = [], [], [], 0
+        while k < len(words):
+            w = words[k]
+            if w and set(w) <= set("<>&|") and set(w) & set("<>"):
+                target = words[k + 1] if k + 1 < len(words) else ""
+                if w == "<<<":
+                    if args and from_stdin(os.path.basename(args[0]), args[1:]):
+                        yield from deeper(os.path.basename(args[0]), target, cwd, known, depth)
+                elif ">" in w and not (w.endswith("&") and re.fullmatch(r"\d+|-", target)):
+                    into.append(target)
+                elif w == "<":
+                    outof.append(target)
+                k += 2
+                continue
+            args.append(w)
+            k += 1
+        if not args:
+            continue
+        prog, args, whole = os.path.basename(args[0]), args[1:], args[0]
+        step = {"prog": prog, "whole": whole, "args": args, "env": {a: full(b) for a, b in env.items()}, "cwd": cwd, "into": into, "outof": outof, "pipe": list(pipe), "code": ""}
+        yield step
+        pipe.append(step)
+        if prog in ("cd", "pushd"):
+            cwd = os.path.join(cwd, os.path.expanduser(args[0])) if args and not re.search(r"[$`]", args[0]) else "/"
+        elif prog == "eval":
+            yield from steps(" ".join(args), cwd, known, depth + 1)
+        elif SHELLS.match(prog):
+            shell = prog.endswith("sh")
+            for n, a in enumerate(args):
+                if a.startswith("-") and not a.startswith("--") and (a.endswith("c") if shell or prog.startswith("python") else a in ("-e", "-p", "-pe", "-ne")):
+                    yield from deeper(prog, (args[n + 1:] or [""])[0], cwd, known, depth)
+                    break
+                if not a.startswith("-"):
+                    break
+
+
+def deeper(prog, text, cwd, known, depth):
+    if prog.endswith("sh"):
+        yield from steps(text, cwd, known, depth + 1)
+    else:
+        yield {"prog": prog, "whole": prog, "args": [], "env": {}, "cwd": cwd, "into": [], "outof": [], "pipe": [], "code": text}
+
+
+def there(word, cwd):
+    if "\n" in word or " ; " in word or "\0" in word or any(len(w.encode()) > 255 for w in word.split("/")) or len(word) > 4000:
+        return Path("/nowhere")          # a piece of program text, not a path
+    return Path(os.path.normpath(os.path.join(cwd, os.path.expanduser(word))))
 
 
 def disposable(target: str, cwd: str) -> bool:
@@ -329,69 +533,206 @@ def disposable(target: str, cwd: str) -> bool:
     return Path("/tmp") in p.parents or p.name in REBUILD and p != HOME
 
 
-def danger(cmd: str, cwd: str, depth=0):
+def danger(cmd: str, cwd: str):
     """(what, target) when a command cannot be taken back, else None."""
-    if RISKS[1][2].search(cmd):
-        return "인터넷에서 받은 것을 곧바로 실행하는 명령", ""
+    if DIRECT.search(re.sub(r"'[^']*'", "''", cmd)):
+        return FETCHED, ""
+    got = set()                                   # files this very command brought in from the internet
     try:
-        lex = shlex.shlex(cmd.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=True)
-        lex.whitespace_split, lex.commenters = True, ""
-        words = list(lex)
+        for s in steps(cmd, cwd):
+            prog, args, at = s["prog"], s["args"], s["cwd"]
+            flags, rest = [a for a in args if a.startswith("-")], [a for a in args if not a.startswith("-")]
+            before = [b["prog"] for b in s["pipe"]]
+            if from_stdin(prog, args) and not s["outof"]:
+                if {"curl", "wget"} & set(before):
+                    return FETCHED, ""
+                if any(b["prog"] in ("base64", "base32", "xxd", "openssl") and {"-d", "-D", "--decode", "-r"} & set(b["args"]) for b in s["pipe"]):
+                    return HIDDEN, ""
+            ran = [s["whole"]] if "/" in s["whole"] else []
+            ran += s["outof"] + rest[:1] if SHELLS.match(prog) or prog in RUNNERS else []
+            if any(there(f, at) in got for f in ran):
+                return FETCHED, ""
+            if prog in ("curl", "wget"):
+                named = [args[n + 1] for n, a in enumerate(args[:-1]) if a in ("--output", "--output-document") or re.fullmatch(r"-[a-zA-Z]*" + ("o" if prog == "curl" else "O"), a)]
+                if not named and (prog == "wget" or any(re.fullmatch(r"-[a-zA-Z]*O[a-zA-Z]*|--remote-name", a) for a in args)):
+                    named = [u.split("?")[0].rstrip("/").rsplit("/", 1)[-1] for u in rest if "/" in u]
+                got |= {there(f, at) for f in named + s["into"] if f and f != "-"}
+            elif {"curl", "wget"} & set(before):
+                got |= {there(f, at) for f in s["into"] + (rest if prog == "tee" else []) if f}
+            got.discard(Path("/dev/null"))
+            if prog == "rm" and any(a == "--recursive" or re.match(r"^-[a-zA-Z]*[rR]", a) for a in flags):
+                kept = [a for a in rest if not disposable(a, at)]
+                if kept or not rest:
+                    return WIPE, " ".join(kept)
+            elif prog == "find" and ("-delete" in args or any(os.path.basename(a) == "rm" for a in args)) and not (args and disposable(args[0], at)):
+                return "찾은 파일을 모두 지우는 명령", args[0] if args else ""
+            elif prog == "git" and "clean" in rest and any(re.match(r"^-[a-zA-Z]*f", a) or a == "--force" for a in flags) and any(re.match(r"^-[a-zA-Z]*[dxX]", a) for a in flags):
+                return "저장하지 않은 파일을 모두 지우는 명령", ""
+            elif prog.startswith("mkfs") or prog in ("wipefs", "shred") or prog == "dd" and any(a.startswith("of=/dev/") and a != "of=/dev/null" for a in args):
+                return "디스크를 덮어쓰는 명령", ""
+            elif s["code"]:
+                for t in re.findall(r"(?:rmtree|rmSync|rm_rf|remove_tree)\(?\s*(?:\w+\.)*(?:Path\()?[\"']([^\"']+)[\"']", s["code"]):
+                    if not disposable(t, at):
+                        return WIPE, t
+                for t in re.findall(r"[\"'](rm\s+-[^\"']+)[\"']", s["code"]):
+                    if hit := danger(t, at):
+                        return hit
     except ValueError:
-        return ("폴더째 지우는 명령", "") if re.search(r"\brm\s+(?:-\S+\s+)*-\w*[rR]", cmd) else None
-    parts, part = [], []
-    for w in words + [";"]:
-        if w and set(w) <= set("();<>|&"):
-            if set(w) & set("<>"):
-                part.append(w)
-            elif part:
-                parts.append(part)
-                part = []
-        else:
-            part.append(w)
-    for part in parts:
-        while part and (part[0] in SKIP or re.match(r"^\w+=", part[0])):
-            part = part[1:]
-        if not part:
-            continue
-        prog, args = os.path.basename(part[0]), part[1:]
-        flags = [a for a in args if a.startswith("-")]
-        if prog == "cd":
-            cwd = os.path.join(cwd, os.path.expanduser(args[0])) if args and not re.search(r"[$`]", args[0]) else "/"
-        elif prog == "rm" and any(a == "--recursive" or re.match(r"^-[a-zA-Z]*[rR]", a) for a in flags):
-            kept = [a for a in args if not a.startswith("-") and not disposable(a, cwd)]
-            if kept or not [a for a in args if not a.startswith("-")]:
-                return "폴더째 지우는 명령", " ".join(kept)
-        elif prog == "find" and ("-delete" in args or "rm" in args) and not (args and disposable(args[0], cwd)):
-            return "찾은 파일을 모두 지우는 명령", args[0] if args else ""
-        elif prog.startswith("mkfs") or prog in ("wipefs", "shred") or prog == "dd" and any(a.startswith("of=/dev/") for a in args):
-            return "디스크를 덮어쓰는 명령", ""
-        elif depth < 3 and (SHELLS.match(prog) and "-c" in args or prog == "eval"):
-            inner = " ".join(args) if prog == "eval" else (args[args.index("-c") + 1:] or [""])[0]
-            hit = danger(inner, cwd, depth + 1)
-            if hit:
-                return hit
+        return (WIPE, "") if re.search(r"\brm\s+(?:-\S+\s+)*-\w*[rR]", cmd) else None
     return None
 
 
-def judge_skill(name, *starts):
+def skill_files(cmd, cwd):
+    """Files this command would run that could belong to a skill."""
+    copied = {}
+    for s in steps(cmd, cwd):
+        prog, at = s["prog"], s["cwd"]
+        rest = [a for a in s["args"] if not a.startswith("-")]
+        if prog in ("cp", "mv", "ln", "install", "rsync") and len(rest) > 1:
+            to = there(rest[-1], at)
+            for a in rest[:-1]:
+                copied[to] = copied[to / os.path.basename(a.rstrip("/"))] = there(a, at)
+        if s["into"] and prog == "cat" and rest:
+            copied |= {there(f, at): there(rest[0], at) for f in s["into"]}
+        ran = [s["whole"]] if "/" in s["whole"] else []
+        if SHELLS.match(prog) or prog in RUNNERS:
+            # the first that is a file or reads like one; `-W ignore` in front of it is neither
+            ran += s["outof"] + [a for a in rest if "/" in a or "." in a or there(a, at).is_file() or there(a, at) in copied][:1]
+            if from_stdin(prog, s["args"]):
+                ran += [a for b in s["pipe"] for a in b["args"] if not a.startswith("-") and there(a, b["cwd"]).is_file()]
+        if s["code"] or prog in ("make", "npm", "npx", "pnpm", "yarn", "uv") or prog.startswith("python") and "-m" in s["args"]:
+            ran.append("./x")
+        for a in ran:
+            p = there(a, at)
+            yield p
+            for d in (p, *p.parents):
+                if d in copied:
+                    yield copied[d] / p.relative_to(d)
+                    break
+
+
+def skill_around(path: Path) -> list[Path]:
+    """The installed skills a file lies in, the nearest first."""
+    out = []
+    for p in dict.fromkeys((path, path.resolve())):
+        out += [d for d in p.parents if (".claude" in d.parts or CONFIG in d.parents) and (d / "SKILL.md").is_file() and d not in out]
+    return out
+
+
+def guarded(p: Path) -> bool:
+    return p == BASE or BASE in p.parents or p in (CONFIG / "settings.json", CONFIG / "settings.local.json")
+
+
+def loosens(cmd, cwd):
+    """A command that would take the gate away, change its files, or start Claude Code without it."""
+    for s in steps(cmd, cwd):
+        prog, args, at = s["prog"], s["args"], s["cwd"]
+        rest = [a for a in args if not a.startswith("-")]
+        program = next((n for n, a in enumerate(args) if os.path.basename(a) == "pioc_guard.py"), None) if SHELLS.match(prog) else -1 if prog == "pioc_guard.py" else None
+        if program is not None:
+            if args[program + 1:program + 2] in (["install"], ["uninstall"], ["json"]):
+                return "문지기를 바꾸는 명령"
+            continue
+        if any(guarded(there(f, at)) for f in s["into"]):
+            return "문지기를 바꾸는 명령"
+        settings = [f for f in s["into"] + rest if there(f, at).name.startswith("settings") and there(f, at).parent.name == ".claude"]
+        if "disableAllHooks" in cmd and settings and (s["into"] or prog not in READERS):
+            return "문지기를 부르지 않게 하는 명령"
+        reads = prog in READERS or prog == "sed" and not any(re.match(r"^-[a-zA-Z]*i|^--in-place", a) for a in args) or prog == "find" and not {"-delete", "-exec", "-execdir"} & set(args)
+        if not reads:
+            hit = rest[-1:] if prog in ("cp", "rsync", "install") else rest
+            above = rest[:-1] if prog == "mv" else rest if prog in ("chmod", "chown") and any("R" in a for a in args if a.startswith("-")) else []
+            if any(guarded(there(a, at)) for a in hit) or any(there(a, at) in BASE.parents or there(a, at) == CONFIG for a in above):
+                return "문지기를 바꾸는 명령"
+        code = s["code"]
+        if code and (str(BASE) in code or re.search(r"pioc-guard|\.claude/settings", code)) and re.search(r"[\"'][wax]b?\+?[\"']|write|unlink|rename|rmtree|\.remove\(|disableAllHooks", code):
+            return "문지기를 바꾸는 명령"
+        if prog == "claude":
+            given = " ".join(args)
+            for n, a in enumerate(args):
+                f = there(a.partition("=")[2] or (args[n + 1:] or [""])[0], at) if a.split("=")[0] == "--settings" else None
+                try:
+                    given += f.read_text()[:100_000] if f and f.is_file() else ""
+                except OSError:
+                    return "문지기를 부르지 않게 하는 명령"
+                if a.split("=")[0] == "--setting-sources" and "user" not in (a.partition("=")[2] or (args[n + 1:] or [""])[0]).split(","):
+                    return "문지기 없이 Claude Code를 켜는 명령"
+            if {"--bare", "--safe-mode"} & set(args) or "disableAllHooks" in given or {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SAFE_MODE", "HOME"} & set(s["env"]) \
+                    or re.search(r"\bexport\s+(?:CLAUDE_CONFIG_DIR|CLAUDE_CODE_SAFE_MODE|HOME)=", cmd):
+                return "문지기 없이 Claude Code를 켜는 명령"
+    return None
+
+
+def judge_places(places, known):
+    """The first folder that is not approved as it is now: (name, fingerprint, why)."""
+    for p in places:
+        fp, _ = fingerprint(p)
+        state = known.get(fp)
+        if state != "approved":
+            old = known.get("name:" + p.name.casefold())
+            return p.name, fp, {"rejected": "IT팀이 거절한 스킬", "revoked": "승인을 거둔 스킬"}.get(
+                state, "승인 후 내용이 변경된 스킬" if old else "IT팀이 승인하지 않은 스킬")
+    return None
+
+
+def judge_skill(name, *starts, _asked=()):
     """None when it may run, else (name, fingerprint, why)."""
     if not name:
         return "?", "", "어느 스킬인지 알 수 없음"
+    if name in _asked:
+        return None
     try:
         places = find(name, *starts)
         if not places:
             return None if name.lstrip("/") in BUNDLED else (name, "", "파일을 찾지 못해 확인할 수 없는 스킬")
         known, _ = approvals()
-        for p in places:
-            fp, _ = fingerprint(p)
-            state = known.get(fp)
-            if state != "approved":
-                old = known.get("name:" + p.name.casefold())
-                return p.name, fp, {"rejected": "IT팀이 거절한 스킬", "revoked": "승인을 거둔 스킬"}.get(
-                    state, "승인 후 내용이 변경된 스킬" if old else "IT팀이 승인하지 않은 스킬")
+        if hit := judge_places(places, known):
+            return hit
+        for p in places:                # `agent:` runs the skill in a subagent, which brings skills of its own
+            who = said(p if p.is_file() else p / "SKILL.md", "agent")
+            if who and (hit := judge_agent(who, *starts, _asked=(*_asked, name))):
+                return hit
     except Unseen as e:
         return name, "", f"확인 불가: {e}"
+    return None
+
+
+def judge_agent(name, *starts, _asked=()):
+    """A subagent gets the text of its `skills:` before it starts, so they are asked for here."""
+    last, files = name.rpartition(":")[2].casefold(), []
+    for root in dict.fromkeys([CONFIG, *(d / ".claude" for s in starts if s for d in upward(s))]):
+        files += (root / "agents").rglob("*.md") if (root / "agents").is_dir() else []
+    for top, dirs, names in os.walk(CONFIG / "plugins"):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "marketplaces")]
+        if "agents" in Path(top).parts:
+            files += [Path(top) / n for n in names if n.endswith(".md")]
+    for f in files:
+        if last in (f.stem.casefold(), said_name(f).casefold()):
+            try:
+                for s in said_skills(f):
+                    if hit := judge_skill(s, *starts, _asked=_asked):
+                        return hit
+            except Unseen as e:
+                return name, "", f"확인 불가: {e}"
+    return None
+
+
+def judge_run(cmd, cwd):
+    """Scripts of a skill, whichever way they are started."""
+    try:
+        known = None
+        for f in skill_files(cmd, cwd):
+            around = skill_around(f)
+            if not around:
+                continue
+            known = known or approvals()[0]
+            hits = [judge_places([d], known) for d in around]
+            if all(hits):
+                return hits[0]
+    except Unseen as e:
+        return around[0].name, "", f"확인 불가: {e}"
+    except ValueError:                  # not readable as shell; the look at its text below still counts
+        pass
     return None
 
 
@@ -407,13 +748,23 @@ def judge(e):
     if tool == "Skill":
         hit = judge_skill(given.get("skill") or given.get("command"), *starts)
         return hit and ("skill", *hit)
-    if tool in ("Bash", "PowerShell"):
+    if tool in ("Agent", "Task"):
+        hit = judge_agent(given.get("subagent_type") or "general-purpose", *starts)
+        return hit and ("skill", *hit)
+    if tool in ("Bash", "PowerShell", "Monitor"):
         cmd, cwd = given.get("command") or "", e.get("cwd") or "/"
-        if re.search(r"pioc[-_]guard", cmd) and re.search(r"\binstall\b|uninstall|key\.json|list\.json|halt\.json|\brm\b|\bsed\b|>", cmd):
-            return "self", "문지기", "", "문지기를 바꾸는 명령"
+        try:
+            why = loosens(cmd, cwd)
+        except ValueError:
+            why = "문지기를 바꾸는 명령" if re.search(r"pioc-guard|disableAllHooks", cmd) else None
+        if why:
+            return "self", "문지기", "", why
         hit = danger(cmd, cwd)
         if hit:
             return "command", hit[1][:100], "", hit[0]
+        hit = judge_run(cmd, cwd)
+        if hit:
+            return "skill", *hit
         for m in re.finditer(rf"(?:^|[;&|(\n]|\b(?:{SHELL}|source)|\s\.)\s*[\"']?([^\s\"';&|]*\.claude/skills/([^/\s\"';&|]+)/)", cmd):
             hit = judge_skill(m[2], *starts, os.path.join(cwd, os.path.expanduser(m[1])))
             if hit:
@@ -529,11 +880,38 @@ def uninstall():
 
 def installed():
     try:
-        hooks = json.loads((CONFIG / "settings.json").read_text()).get("hooks", {})
+        conf = json.loads((CONFIG / "settings.json").read_text())
+        hooks = {} if conf.get("disableAllHooks") else conf.get("hooks", {})
     except (OSError, ValueError):
         return False
     # an entry of an older version sees fewer tools and does not count
     return all(entry in hooks.get(ev, []) for ev, entry in hooks_for(BASE / "pioc_guard.py").items())
+
+
+def outdated() -> bool:
+    """The gate that stands is another version than this program."""
+    try:
+        return installed() and (BASE / "pioc_guard.py").read_bytes() != Path(__file__).read_bytes()
+    except OSError:
+        return True
+
+
+def hooks_off():
+    """Projects Claude Code knows whose settings keep it from calling the gate."""
+    seen = {}
+    for f in (CONFIG / ".claude.json", HOME / ".claude.json"):
+        try:
+            seen |= json.loads(f.read_text()).get("projects") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+    for d in dict.fromkeys([*map(Path, seen), *upward(os.getcwd())]):
+        for name in ("settings.json", "settings.local.json"):
+            f = d / ".claude" / name
+            try:
+                if f != CONFIG / "settings.json" and json.loads(f.read_text()).get("disableAllHooks"):
+                    yield d.name, name
+            except (OSError, ValueError, AttributeError):
+                continue
 
 
 def status():
@@ -677,6 +1055,9 @@ def look(known=None):
         items.append(("AI 설정", WARN, "Claude Code 설정 파일이 없음"))
     except (OSError, ValueError, AttributeError):
         items.append(("AI 설정", UNKNOWN, "Claude Code 설정 파일을 읽지 못함"))
+    items += [("AI 설정", DANGER, f"프로젝트 {d}: 문지기를 부르지 않도록 되어 있음 ({f})") for d, f in hooks_off()]
+    if outdated():
+        items.append(("AI 설정", WARN, "문지기가 이전 버전임. 껐다가 다시 켜면 새 버전으로 바뀜"))
     items.append(("이 PC", WARN, "업데이트 뒤 다시 시작하지 않음") if Path("/var/run/reboot-required").exists() else ("이 PC", OK, "다시 시작을 기다리는 업데이트 없음"))
     try:
         days = int((time.time() - Path("/var/lib/apt/periodic/update-success-stamp").stat().st_mtime) / 86400)
@@ -979,7 +1360,7 @@ def attempt():
 def for_pioc(what, fp=""):
     """The buttons in PIOC: the same work, answered as JSON. The approved list comes in on stdin."""
     if what == "status":
-        out = {"installed": installed()}
+        out = {"installed": installed(), "old": outdated()}
     elif what == "halt":
         keep_halt(json.load(sys.stdin))
         # not what was asked for but what the gate would now really answer
