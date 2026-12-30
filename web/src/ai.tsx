@@ -214,7 +214,7 @@ function Separation({ last }: { last: Isolation | null }) {
         <span className="small muted">내 계정과 격리 환경에서 같은 작업을 시도해 결과를 비교합니다. 인터넷 점검은 example.com에 연결만 하며 데이터를 전송하지 않습니다.</span>
         {job.bad && <div className="callout bad" role="alert">{job.bad}</div>}
         {seen && <div className="ai-tries">
-          {group("격리 환경", "격리 환경", "신규 스킬을 사전 실행하는 환경입니다. 인터넷을 차단합니다.", seen.room)}
+          {group("격리 환경", "격리 환경", "신규 스킬을 사전 실행하는 도커 컨테이너입니다. 네트워크를 연결하지 않습니다.", seen.room)}
           {group("AI 전용 홈", "AI", "AI가 작업하는 환경입니다. 인터넷과 작업 폴더는 허용합니다.", seen.home)}
         </div>}
       </div>

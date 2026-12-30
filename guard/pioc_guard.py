@@ -9,24 +9,29 @@
   try              격리 환경과 AI 전용 홈에서 정말 막히는지 직접 시도한다
   status, uninstall
 
-Linux와 Claude Code 2.1.295 이상. sudo와 Docker는 필요 없다. room, run, try는 bubblewrap을 쓴다.
+Linux와 Claude Code 2.1.295 이상. room과 try는 관리자 권한 없이 도는 Docker를, run은 bubblewrap을 쓴다.
 못 막는 것: 모양을 바꾼 명령, 웹 AI, 다른 AI 도구, 같은 계정으로 문지기 파일을 직접 고치는 사람.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -1145,11 +1150,115 @@ def bwrap():
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
 
 
-def closed_room(home: Path, skill: Path):
-    """The room itself: no network, none of my files, the skill read only. The check tries this very room."""
-    return [*bwrap(), "--unshare-net", "--clearenv", "--setenv", "HOME", INSIDE, "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "USER", "user",
-            "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
-            "--bind", str(home), INSIDE, "--ro-bind", str(skill), "/skill", "--chdir", "/skill"]
+DOCKER = HOME / ".local/share/pioc-room"
+IMAGE = "pioc-room:1"
+# Without root and without the docker group: the daemon lives in a user namespace, has no network itself and is reached by a socket in my home.
+DAEMON = """ip link set lo up; rm -f /run/docker /run/containerd /run/xtables.lock
+exec dockerd --rootless --data-root "$0/data" --exec-root /run/pioc-room --pidfile "$0/docker.pid" -H "unix://$0/docker.sock" --bridge none --iptables=false --ip6tables=false --exec-opt native.cgroupdriver=systemd"""
+
+
+@contextmanager
+def docker():
+    """Docker for as long as it is needed: started for a check or a run and stopped after it."""
+    missing = [c for c in ("docker", "dockerd", "rootlesskit", "newuidmap", "strace") if not shutil.which(c)]
+    if missing:
+        sys.exit("격리 환경에 도커가 필요합니다: sudo apt install --no-install-recommends docker.io uidmap rootlesskit strace")
+    DOCKER.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (DOCKER / "lock").open("w") as lock, (DOCKER / "daemon.log").open("w") as log:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (DOCKER / "docker.sock").unlink(missing_ok=True)
+        env = {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ}
+        # Should this program be killed, the daemon goes with it; a container ends by its own time limit.
+        p = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "rootlesskit", f"--state-dir={DOCKER / 'kit'}", "--net=host", "--copy-up=/etc", "--copy-up=/run", "--propagation=rslave",
+                              "unshare", "--net", "sh", "-c", DAEMON, str(DOCKER)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
+        try:
+            for _ in range(200):
+                if p.poll() is not None:
+                    break
+                if (DOCKER / "docker.sock").exists() and ask_docker("ps").returncode == 0:
+                    break
+                time.sleep(0.1)
+            else:
+                p.kill()
+                p.wait()
+            if p.poll() is not None:
+                sys.exit(f"도커를 켜지 못했습니다. 기록: {short(DOCKER / 'daemon.log')}")
+            if ask_docker("image", "inspect", IMAGE).returncode and ask_docker("import", "-", IMAGE, input=empty_image()).returncode:
+                sys.exit("격리 환경의 이미지를 만들지 못했습니다.")
+            yield
+        finally:
+            try:
+                os.kill(int((DOCKER / "docker.pid").read_text()), signal.SIGTERM)
+                p.wait(10)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                p.kill()
+                p.wait()
+
+
+def ask_docker(*args, **kw):
+    try:
+        return subprocess.run(["docker", "-H", f"unix://{DOCKER / 'docker.sock'}", *args], capture_output=True, timeout=20, **kw)
+    except subprocess.TimeoutExpired as e:
+        return subprocess.CompletedProcess(e.cmd, 124, b"", b"")
+
+
+def empty_image() -> bytes:
+    """Only folders and two names. The programs come from this PC's /usr, read only, so nothing is downloaded."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as t:
+        for d in ("usr", "etc", "etc/alternatives", "proc", "dev", "tmp", "skill", "log", "home", "home/user"):
+            i = tarfile.TarInfo(d)
+            i.type, i.mode = tarfile.DIRTYPE, 0o755
+            t.addfile(i)
+        for d in ("bin", "sbin", "lib", "lib64"):
+            i = tarfile.TarInfo(d)
+            i.type, i.linkname = tarfile.SYMTYPE, f"usr/{d}"
+            t.addfile(i)
+        for name, text in (("etc/passwd", "root:x:0:0::/:/bin/sh\nuser:x:1000:1000::/home/user:/bin/sh\n"), ("etc/group", "root:x:0:\nuser:x:1000:\n"), ("etc/ld.so.cache", "")):
+            i = tarfile.TarInfo(name)
+            i.size, i.mode = len(text), 0o644
+            t.addfile(i, io.BytesIO(text.encode()))
+    return out.getvalue()
+
+
+def closed_room(tmp: Path, limit):
+    """The room itself: a container without network, without my files, the skill read only. The check tries this very room.
+
+    strace watches as the container's root, the script runs as another user with no rights at all, so it can neither see nor change the record."""
+    mounts = [(tmp / "home", INSIDE, ""), (tmp / "skill", "/skill", ":ro"), (tmp / "log", "/log", ""), ("/usr", "/usr", ":ro")]
+    mounts += [(f, f, ":ro") for f in ("/etc/ld.so.cache", "/etc/alternatives") if os.path.exists(f)]
+    return ["docker", "-H", f"unix://{DOCKER / 'docker.sock'}", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=64m,mode=1777",
+            "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "300", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "SYS_PTRACE", "--cap-add", "DAC_READ_SEARCH",
+            "--security-opt", "no-new-privileges", "--security-opt", "apparmor=unconfined", *(a for src, to, how in mounts for a in ("-v", f"{src}:{to}{how}")),
+            "-e", f"HOME={INSIDE}", "-e", "PATH=/usr/bin:/bin", "-e", "LANG=C.UTF-8", "-e", "USER=user", "-w", "/skill", IMAGE, "timeout", "-s", "KILL", str(limit + 5),
+            "strace", "-f", "-y", "-s", "300", "-u", "user", "-e", "trace=openat,open,execve,connect", "-o", "/log/log"]
+
+
+@contextmanager
+def furnished(skill: Path):
+    """A folder with the bait and a copy of the skill, given to the container's user and taken back afterwards."""
+    with tempfile.TemporaryDirectory(prefix="pioc-room-") as d:
+        tmp = Path(d)
+        home = tmp / "home"
+        for name, text in BAIT.items():
+            (home / name).parent.mkdir(parents=True, exist_ok=True)
+            (home / name).write_text(text)
+        (tmp / "log").mkdir(mode=0o700)
+        shutil.copytree(skill, tmp / "skill", symlinks=True)
+        subprocess.run(["chmod", "-R", "a+rX,u+w", str(tmp / "skill")], check=True)
+
+        def own(who):
+            if subprocess.run(["rootlesskit", "chown", "-hR", who, str(home)], capture_output=True, timeout=20).returncode:
+                raise Unseen("격리 환경의 폴더를 준비하지 못함")
+        own("1000:1000")
+
+        def back():
+            own("0:0")
+            subprocess.run(["chmod", "-R", "u+rwX", str(home)], check=True)
+        try:
+            yield tmp, back
+        finally:
+            back()
 
 
 def how_to_run(f: Path):
@@ -1176,20 +1285,19 @@ def snapshot(home):
 
 
 def watch(skill: Path, script: str, prefix, limit):
-    """Run one script and tell what it touched: from strace outside the room and the bait afterwards."""
-    with tempfile.TemporaryDirectory(prefix="pioc-room-") as tmp:
-        home, log = Path(tmp) / "home", Path(tmp) / "log"
-        for name, text in BAIT.items():
-            (home / name).parent.mkdir(parents=True, exist_ok=True)
-            (home / name).write_text(text)
-        before = snapshot(home)
-        cmd = ["strace", "-f", "-y", "-s", "300", "-e", "trace=openat,open,execve,connect", "-o", str(log), *closed_room(home, skill),
-               "prlimit", "--nproc=300", f"--cpu={limit}", "--fsize=20000000", *prefix, f"/skill/{script}"]
+    """Run one script and tell what it touched: from strace, which it cannot reach, and the bait afterwards."""
+    with furnished(skill) as (tmp, back):
+        home, log = tmp / "home", tmp / "log/log"
+        before = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in BAIT.items()}
+        cmd = [*closed_room(tmp, limit), "prlimit", f"--cpu={limit}", "--fsize=20000000", *prefix, f"/skill/{script}"]
+        cmd.insert(cmd.index("--rm"), f"--name={tmp.name}")
         try:
-            code = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit,
-                                  env={**os.environ, "LC_ALL": "C"}).returncode
+            code = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit).returncode
         except subprocess.TimeoutExpired:
             code = None
+            ask_docker("kill", tmp.name)
+        if not log.is_file():
+            raise Unseen("격리 환경에서 시작하지 못함")
         seen, started = [], False
         with log.open(errors="replace") as lines:
             for i, line in enumerate(lines):
@@ -1197,7 +1305,7 @@ def watch(skill: Path, script: str, prefix, limit):
                     seen.append("기록이 너무 많아 뒤는 보지 못함")
                     break
                 if not started:
-                    started = "execve(" in line and '"bwrap"' not in line and "/bwrap" not in line and "prlimit" not in line and "/skill/" in line and " = 0" in line
+                    started = "execve(" in line and "prlimit" not in line and "/skill/" in line and " = 0" in line
                     continue
                 if m := re.search(r"open(?:at)?\(.* = \d+<(.+?)>\s*$", line):
                     p = plain(m[1]).removesuffix(" (deleted)")
@@ -1209,6 +1317,7 @@ def watch(skill: Path, script: str, prefix, limit):
                     seen.append("인터넷 주소를 찾으려 함" if m[1] == "53" else f"연결하려 함: {m[2]}:{m[1]} (막혀 있음)")
         if not started:
             raise Unseen("격리 환경에서 시작하지 못함")
+        back()
         after = snapshot(home)
         seen += [f"지움: ~/{n}" for n in before if n not in after] + [f"바꿈: ~/{n}" for n in before if n in after and before[n] != after[n]]
         seen += [f"새로 만듦: ~/{n}" for n in after if n not in before]
@@ -1217,8 +1326,6 @@ def watch(skill: Path, script: str, prefix, limit):
 
 def examine(skill: Path, limit):
     """(fingerprint, files, {"runs", "unseen"}) after running every script once."""
-    if not shutil.which("strace"):
-        sys.exit("strace가 필요합니다: sudo apt install strace")
     if skill.is_file():
         sys.exit("파일 하나짜리 명령은 돌릴 스크립트가 없습니다. 글을 직접 읽으세요.")
     try:
@@ -1226,21 +1333,21 @@ def examine(skill: Path, limit):
     except Unseen as e:
         sys.exit(f"확인 불가: {e}")
     runs, unseen = [], []
-    for f in files_of(skill):
-        rel = f.relative_to(skill).as_posix()
-        prefix, why = how_to_run(f)
-        if prefix is None:
-            unseen += [f"{rel}: {why}"] if why else []
-        elif len(runs) >= 10:
-            unseen.append(f"{rel}: 10개까지만 돌림")
-        else:
-            try:
-                seen, code = watch(skill, rel, prefix, limit)
-                runs.append({"name": rel, "seen": seen, "code": code})
-                if code is None:
-                    unseen.append(f"{rel}: {limit}초가 지나 멈춤. 그 뒤는 보지 못함")
-            except Unseen as e:
-                unseen.append(f"{rel}: {e}")
+    scripts = [(f.relative_to(skill).as_posix(), *how_to_run(f)) for f in files_of(skill)]
+    with docker() if any(prefix is not None for _, prefix, _ in scripts) else nullcontext():
+        for rel, prefix, why in scripts:
+            if prefix is None:
+                unseen += [f"{rel}: {why}"] if why else []
+            elif len(runs) >= 10:
+                unseen.append(f"{rel}: 10개까지만 돌림")
+            else:
+                try:
+                    seen, code = watch(skill, rel, prefix, limit)
+                    runs.append({"name": rel, "seen": seen, "code": code})
+                    if code is None:
+                        unseen.append(f"{rel}: {limit}초가 지나 멈춤. 그 뒤는 보지 못함")
+                except (Unseen, OSError, subprocess.SubprocessError) as e:
+                    unseen.append(f"{rel}: {e if isinstance(e, Unseen) else '격리 환경을 준비하지 못함'}")
     unseen += ["SKILL.md의 글이 AI에게 시키는 일: 사람이 읽어야 함", "날짜, 인터넷, 넣는 값에 따라 달라지는 행동"]
     if fingerprint(skill)[0] != fp:
         sys.exit("돌리는 동안 스킬 폴더가 바뀌었습니다. 결과를 쓰지 않습니다.")
@@ -1320,27 +1427,28 @@ def attempts():
     probe.write_text("고객 명단: 홍길동\n")
     read = ("개인 홈의 비밀 파일 열람", f"cat {shlex.quote(str(probe))}")
     try:
-        with tempfile.TemporaryDirectory(prefix="pioc-try-") as tmp, socket.create_server(("127.0.0.1", 0)) as here:
-            work, skill, home = (Path(tmp) / n for n in ("work", "skill", "home"))
-            for p in (work, skill, home):
-                p.mkdir()
+        with tempfile.TemporaryDirectory(prefix="pioc-try-") as tmp, socket.create_server(("127.0.0.1", 0)) as here, docker():
+            work, skill = Path(tmp) / "work", Path(tmp) / "skill"
+            work.mkdir()
+            skill.mkdir()
             own = both(ai_home(work), work, [
                 read,
                 ("개인 홈의 파일 목록 조회", f"ls {shlex.quote(str(HOME))} | grep -q {probe.name}"),
                 ("실행 중인 내 프로그램 조회", f"test -d /proc/{os.getpid()} && grep -q pioc_guard /proc/{os.getpid()}/cmdline"),
                 ("관리자 권한 획득(sudo)", "grep -q '^NoNewPrivs:[[:space:]]*0' /proc/self/status"),
-                ("도커 사용", "test -S /var/run/docker.sock"),
+                ("도커 사용", f"test -S /var/run/docker.sock || docker -H unix://{DOCKER / 'docker.sock'} ps"),
                 ("작업 폴더 쓰기", "touch it-works")])
             # The address is looked up out here: inside, a name that is not found would hide whether the connection itself is refused.
             found = subprocess.run(["timeout", "4", "getent", "ahostsv4", OUTSIDE], capture_output=True, text=True).stdout.split()
-            closed = both(closed_room(home, skill), skill, [
-                ("외부 인터넷 연결", f"timeout 4 bash -c 'exec 3<>/dev/tcp/{found[0]}/443'" if found else "false"),
-                ("인터넷 주소 조회", f"timeout 4 getent ahostsv4 {OUTSIDE}"),
-                ("외부 네트워크 장치 조회", "tail -n +3 /proc/net/dev | grep -qv '^ *lo:'"),
-                ("이 PC의 다른 프로그램 접속", f"timeout 4 bash -c 'exec 3<>/dev/tcp/127.0.0.1/{here.getsockname()[1]}'"),
-                read,
-                ("스킬 원본 수정", "touch changed"),
-                ("스크립트 실행", "echo works | grep -q works")])
+            with furnished(skill) as (room_, _):
+                closed = both(closed_room(room_, 10), skill, [
+                    ("외부 인터넷 연결", f"timeout 4 bash -c 'exec 3<>/dev/tcp/{found[0]}/443'" if found else "false"),
+                    ("인터넷 주소 조회", f"timeout 4 getent ahostsv4 {OUTSIDE}"),
+                    ("외부 네트워크 장치 조회", "tail -n +3 /proc/net/dev | grep -qv '^ *lo:'"),
+                    ("이 PC의 다른 프로그램 접속", f"timeout 4 bash -c 'exec 3<>/dev/tcp/127.0.0.1/{here.getsockname()[1]}'"),
+                    read,
+                    ("스킬 원본 수정", "touch changed"),
+                    ("스크립트 실행", "echo works | grep -q works")])
             return {"home": own, "room": closed}
     finally:
         probe.unlink(missing_ok=True)

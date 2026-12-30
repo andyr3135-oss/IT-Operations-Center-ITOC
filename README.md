@@ -14,7 +14,7 @@ PIOC · IT Operations Center
 ![SQLite](https://img.shields.io/badge/SQLite-로컬%20저장-0b6f86)
 ![React](https://img.shields.io/badge/React-TypeScript-0f172a)
 ![PWA](https://img.shields.io/badge/PWA-설치형%20웹%20앱-5b21b6)
-![tests](https://img.shields.io/badge/단위%20·%20API%20시험-210건-15803d)
+![tests](https://img.shields.io/badge/단위%20·%20API%20시험-212건-15803d)
 ![theme](https://img.shields.io/badge/Light%20%2F%20Dark-4%20해상도%20검증-475569)
 
 [30초 시작](#30초-시작) · [요청이 처리되는 순서](#요청이-처리되는-순서) · [화면 갤러리](#화면-갤러리) · [주요 기능](#주요-기능) · [아키텍처](#아키텍처) · [보안 경계](#보안-경계) · [현재 한계](#현재-한계-실제-운영-전에-필요한-것) · [검증](#검증)
@@ -134,9 +134,11 @@ flowchart LR
 | 모두 중단 | 담당자나 관리자가 단추를 누르면 이 PC의 Claude Code에서 스킬·명령·편집·MCP·서브에이전트까지 새 실행을 모두 막는다. PIOC를 꺼도 유지되고, 푸는 것은 관리자만 사유를 적고 한다 |
 | 위험한 것부터 승인 | 승인 요청을 위험, 검토 필요, 위험 미발견으로 나누고 위험한 것을 맨 위에 둔다. 위험이 있거나 격리 환경에서 위험 행위를 한 것, 내용이 바뀐 것은 하나씩만 결정한다. 사유를 5자 이상 적어야 승인된다 |
 | 기록 한 화면 | 승인 요청, 승인·거절, 차단, 중단과 문지기 켜고 끔을 시간순으로 모은다. 줄마다 언제, 누가, 무엇을, 왜를 적고 종류와 검색어로 좁힌다 |
-| 가두기 | `room 폴더 --send` 인터넷 없는 격리 환경에서 미끼를 두고 스크립트를 돌린다. 본 것과 못 본 것이 같은 지문의 승인 화면에 붙는다 |
+| 가두기 | `room 폴더 --send` 네트워크 없는 도커 컨테이너(`--network none`)에서 미끼를 두고 스크립트를 돌린다. 도커는 관리자 권한 없이 이때만 켜진다. 본 것과 못 본 것이 같은 지문의 승인 화면에 붙는다 |
 | 나누기 | `run` 내 파일이 보이지 않는 AI 전용 홈에서 Claude Code를 켠다(처음 한 번 로그인) |
 | 격리 확인 | 버튼이나 `try`로 격리 환경과 AI 전용 홈에서 직접 해 본다. 격리 환경에서 인터넷 연결, 주소 찾기, 이 PC의 다른 프로그램 연결, 내 파일 읽기가 실패하는지 나와 견준다. 나도 안 되면 ‘확인 불가’로 적고, 마지막 결과를 시각과 함께 남긴다 |
+
+격리 환경 준비: `sudo systemctl mask docker.service docker.socket containerd.service`로 관리자 권한 도커가 켜지지 않게 한 뒤 `sudo apt install --no-install-recommends docker.io uidmap rootlesskit strace`. `docker` 그룹에는 들어가지 않습니다. 그 그룹은 관리자 권한과 같습니다.
 
 시작: 관리자 → AI 보안 → 문지기 설정 → 켜기. 끌 때도 같은 자리입니다. PIOC가 꺼져 있을 때는 `python3 ~/.local/share/pioc-guard/pioc_guard.py uninstall`로 치웁니다. AI 전용 홈에서 일하는 것(`run`)만 터미널에서 합니다.
 
